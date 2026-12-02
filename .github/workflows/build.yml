@@ -53,7 +53,7 @@ jobs:
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
       - run: flutter test
-      - run: flutter build apk --release --dart-define=API_BASE=${{ env.API_BASE }}
+      - run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }}
       - run: cp build/app/outputs/flutter-apk/app-release.apk PollutionBoard.apk
       - uses: actions/upload-artifact@v4
         with: { name: PollutionBoard-android-apk, path: app/PollutionBoard.apk }
@@ -97,6 +97,32 @@ jobs:
           python tool/configure_platforms.py
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
-      - run: flutter build windows --release --dart-define=API_BASE=${{ env.API_BASE }}
+      - run: flutter build windows --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }}
       - uses: actions/upload-artifact@v4
         with: { name: PollutionBoard-windows, path: app/build/windows/x64/runner/Release/ }
+
+  # Publishes the Android APK and the Windows app as a GitHub Release with direct download links.
+  release:
+    needs: [android, windows]
+    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: PollutionBoard-android-apk, path: out }
+      - uses: actions/download-artifact@v4
+        with: { name: PollutionBoard-windows, path: win }
+      - run: cd win && zip -qr ../out/PollutionBoard-Windows.zip .
+      - uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0.${{ github.run_number }}
+          name: Pollution Board 1.0.${{ github.run_number }}
+          make_latest: 'true'
+          body: |
+            **Android:** download `PollutionBoard.apk`, open it on the phone and allow "Install unknown apps" when asked.
+            **Windows:** download `PollutionBoard-Windows.zip`, unzip it and run `pollution_board.exe` (keep the folder together).
+            Server: ${{ env.API_BASE }}
+          files: |
+            out/PollutionBoard.apk
+            out/PollutionBoard-Windows.zip
