@@ -26,4 +26,6 @@ databases:
   - name: pollution-board-db
     plan: free
     region: singapore
-    databaseName: pollution_board
+    databaseName: pollution_board_db
+    user: pollution_board_db_user
+    postgresMajorVersion: "16"
