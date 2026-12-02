@@ -151,6 +151,18 @@ test('full custody workflow with tamper protections', async () => {
   const rc = await call(lab, 'POST', `/samples/${water.sampleCode}/receipt`, { condition: 'intact', remark: 'Both labels intact' });
   assert.equal(rc.status, 201); assert.equal(rc.data.labReceipt.integrityOk, true);
 
+  // --- reports for the web portal
+  const sum = await call(anil, 'GET', '/reports/summary');
+  assert.equal(sum.status, 200);
+  assert.ok(sum.data.totals.tests >= 2 && sum.data.totals.sealed >= 1 && sum.data.totals.received_intact >= 1, JSON.stringify(sum.data.totals));
+  assert.ok(sum.data.byTest.some((x) => x.code === 'SURFACE_WATER' && x.sealed >= 1));
+  const list = await call(anil, 'GET', '/reports/samples?status=sealed&q=' + encodeURIComponent(water.sampleCode));
+  assert.equal(list.data.total, 1); assert.equal(list.data.rows[0].flagged, true, 'interrupted video flagged');
+  assert.equal((await call(suresh, 'GET', '/reports/samples?q=' + encodeURIComponent(water.sampleCode))).data.total, 0, 'other region sees nothing');
+  assert.equal((await call(anil, 'GET', '/reports/summary?from=bad')).status, 400);
+  const portal = await fetch(base.replace('/api', '/'));
+  assert.equal(portal.status, 200); assert.match(await portal.text(), /Pollution Board Portal/);
+
   // --- tampering with a stored file is detected (local disk driver)
   if ((process.env.STORAGE_DRIVER || 'local') !== 'local') return;
   const row = (await query('SELECT storage_key FROM media WHERE id=$1', [vid.id])).rows[0];

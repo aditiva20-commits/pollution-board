@@ -37,6 +37,18 @@ Tests: `npm test` (runs the whole workflow against the database, including tampe
 | Lab receiving | lab@demo.pb.gov.in | 9876500010 |
 | Admin (user management) | admin@demo.pb.gov.in | 9876500000 |
 
+## Web portal
+
+Open the server address in any browser – e.g. **https://pollution-board-api.onrender.com** – and sign in with the same
+region / email / mobile / password as the app. It has:
+
+* **Dashboard** – tests performed, sealed / in progress / not started, awaiting lab, received at lab, reprint requests,
+  flagged samples; tests per day; tests by type; officer activity; recent custody events. Period and (admin) region filters.
+  Every tile opens the matching list of samples.
+* **Samples** – searchable, filterable register with CSV export; each sample shows details, GPS, photos, video with the
+  custody timeline, labels, reprints, the custody log, and a one-click integrity check. Lab users record receipt here too.
+* **Reprint approvals** (supervisors) and **Users** (admin: create officers, reset passwords, disable accounts).
+
 ## 2. Get the apps (APK / iPhone / Windows)
 
 Push this folder to a GitHub repository. The **Actions** tab runs *Build Pollution Board* and produces:

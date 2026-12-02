@@ -1,4 +1,6 @@
 import express from 'express';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import cors from 'cors';
 import helmet from 'helmet';
 import multer from 'multer';
@@ -11,13 +13,28 @@ import subRoutes from './routes/subs.js';
 import reprintRoutes from './routes/reprints.js';
 import sampleRoutes from './routes/samples.js';
 import userRoutes from './routes/users.js';
+import reportRoutes from './routes/reports.js';
+
+const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
 export function createApp() {
   const app = express();
   app.set('trust proxy', 1);
-  app.use(helmet({ crossOriginResourcePolicy: false }));
+  app.use(helmet({
+    crossOriginResourcePolicy: false,
+    contentSecurityPolicy: {
+      directives: {
+        defaultSrc: ["'self'"], scriptSrc: ["'self'"], styleSrc: ["'self'"], styleSrcAttr: ["'unsafe-inline'"],
+        imgSrc: ["'self'", 'data:', 'blob:'], mediaSrc: ["'self'", 'blob:'], connectSrc: ["'self'"],
+        fontSrc: ["'self'"], objectSrc: ["'none'"], frameAncestors: ["'none'"], baseUri: ["'self'"], formAction: ["'self'"],
+      },
+    },
+  }));
   app.use(cors({ origin: config.corsOrigin === '*' ? true : config.corsOrigin.split(',') }));
   app.use(express.json({ limit: '1mb' }));
+
+  // Web portal (static files): https://<server>/
+  app.use(express.static(publicDir, { maxAge: '5m', index: 'index.html' }));
 
   app.get('/health', (_req, res) => res.json({ ok: true, service: 'pollution-board-api' }));
 
@@ -29,6 +46,7 @@ export function createApp() {
   api.use(reprintRoutes);
   api.use(sampleRoutes);
   api.use(userRoutes);
+  api.use(reportRoutes);
   app.use('/api', api);
 
   app.use((_req, _res, next) => next(new HttpError(404, 'Not found', 'not_found')));

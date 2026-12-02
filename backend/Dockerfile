@@ -6,6 +6,7 @@ RUN npm ci --omit=dev
 COPY src ./src
 COPY scripts ./scripts
 COPY migrations ./migrations
+COPY public ./public
 RUN mkdir -p /data/storage && chown -R node:node /data /app
 USER node
 ENV STORAGE_DIR=/data/storage PORT=8080
