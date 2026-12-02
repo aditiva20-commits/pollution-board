@@ -83,7 +83,7 @@ jobs:
         with: { name: PollutionBoard-ios-unsigned-ipa, path: app/PollutionBoard-unsigned.ipa }
 
   windows:
-    runs-on: windows-latest
+    runs-on: windows-2022   # has Visual Studio 2022, which Flutter 3.29 supports
     defaults: { run: { working-directory: app, shell: bash } }
     steps:
       - uses: actions/checkout@v4
