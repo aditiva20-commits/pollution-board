@@ -167,7 +167,7 @@ class PrinterService extends ChangeNotifier {
         final doc = pw.Document();
         final img = pw.MemoryImage(r.png);
         doc.addPage(pw.Page(
-          pageFormat: const PdfPageFormat(80 * PdfPageFormat.mm, 48 * PdfPageFormat.mm, marginAll: 1.5 * PdfPageFormat.mm),
+          pageFormat: const PdfPageFormat(100 * PdfPageFormat.mm, 48 * PdfPageFormat.mm, marginAll: 1.5 * PdfPageFormat.mm),
           build: (_) => pw.Center(child: pw.Image(img, fit: pw.BoxFit.contain)),
         ));
         final pdf = await doc.save();

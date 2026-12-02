@@ -92,7 +92,7 @@ For Google Play, create an upload keystore ([Flutter guide](https://docs.flutter
 Portable 58 mm or 80 mm Bluetooth thermal printers that accept **ESC/POS** raster commands (most "mini receipt / label"
 printers). Pair-free: the app connects over Bluetooth LE from *Settings → Label printer*. Printers that use only TSPL/ZPL
 (dedicated label printers) need an extra command set in `app/lib/services/printer_service.dart`.
-On Windows, any installed printer works (label size 80 × 48 mm).
+On Windows, any installed printer works (label size 100 × 48 mm).
 
 ### What makes it tamper-evident
 * The server re-hashes every upload and rejects it if the fingerprint differs from the one computed on the phone.

@@ -122,8 +122,15 @@ class ScannerScreen extends StatefulWidget {
 }
 
 class _ScannerScreenState extends State<ScannerScreen> {
-  final _ctl = MobileScannerController(formats: const [BarcodeFormat.code128]);
+  // Full-HD analysis (default is ~640 px): thin printed barcodes need the detail.
+  final _ctl = MobileScannerController(
+    formats: const [BarcodeFormat.code128],
+    cameraResolution: const Size(1920, 1080),
+    detectionSpeed: DetectionSpeed.normal,
+  );
   bool _done = false;
+  bool _torch = false;
+  double _zoom = 0;
 
   @override
   void dispose() {
@@ -133,22 +140,65 @@ class _ScannerScreenState extends State<ScannerScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Scan sample barcode')),
+        appBar: AppBar(title: const Text('Scan sample barcode'), actions: [
+          IconButton(
+            tooltip: 'Torch',
+            icon: Icon(_torch ? Icons.flash_on : Icons.flash_off),
+            onPressed: () async {
+              await _ctl.toggleTorch();
+              setState(() => _torch = !_torch);
+            },
+          ),
+        ]),
         body: Stack(children: [
           MobileScanner(
             controller: _ctl,
             onDetect: (capture) {
-              final v = capture.barcodes.firstOrNull?.rawValue;
-              if (v == null || _done) return;
+              final v = capture.barcodes.firstOrNull?.rawValue?.trim();
+              if (v == null || v.isEmpty || _done) return;
               _done = true;
               Navigator.pop(context, v);
             },
           ),
           Center(
             child: Container(
-              width: 300,
-              height: 140,
+              width: 320,
+              height: 150,
               decoration: BoxDecoration(border: Border.all(color: Colors.white, width: 3), borderRadius: BorderRadius.circular(12)),
+            ),
+          ),
+          Positioned(
+            left: 0,
+            right: 0,
+            bottom: 0,
+            child: Container(
+              color: Colors.black54,
+              padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Text(
+                  'Hold the phone 10–20 cm away with the bars across the box (turn the phone for label V). '
+                  'Use zoom and the torch if needed. Hold still for a moment.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.white),
+                ),
+                Row(children: [
+                  const Icon(Icons.zoom_out, color: Colors.white),
+                  Expanded(
+                    child: Slider(
+                      value: _zoom,
+                      onChanged: (v) {
+                        setState(() => _zoom = v);
+                        _ctl.setZoomScale(v);
+                      },
+                    ),
+                  ),
+                  const Icon(Icons.zoom_in, color: Colors.white),
+                ]),
+                TextButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Can’t scan? Type the code printed under the barcode', style: TextStyle(color: Colors.white)),
+                ),
+              ]),
             ),
           ),
         ]),

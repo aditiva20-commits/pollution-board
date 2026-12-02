@@ -18,7 +18,8 @@ class LabelRenderer {
   /// [paperDots] = printable width of the thermal head (384 for 58 mm, 576 for 80 mm).
   static Future<RenderedLabel> render(Map<String, dynamic> label, {int paperDots = 384}) async {
     final h = paperDots.toDouble();
-    final w = (h * 5 / 3).roundToDouble();
+    // 100 mm long label on 58 mm paper: room for a barcode with 3-dot (0.375 mm) bars that phones read easily
+    final w = (h * 800 / 384).roundToDouble();
     final k = h / 384.0;
     final rec = ui.PictureRecorder();
     final c = Canvas(rec, Rect.fromLTWH(0, 0, w, h));
@@ -52,15 +53,22 @@ class LabelRenderer {
     c.drawRect(Rect.fromLTWH(W - 88, 10, 78, 78), black);
     text(copy, W - 49, 14, 60, bold: true, color: Colors.white, maxW: 78, align: TextAlign.center);
 
+    // Barcode drawn in real printer dots (no scaling): every module is a whole number of dots (min 3),
+    // and each bar is 1 dot narrower to cancel thermal ink spread. 10-module quiet zone on each side.
     final widths = Code128.widths(code);
     final mods = widths.fold<int>(0, (a, b) => a + b);
-    final m = math.max(1, ((W - 40) / mods).floor()).toDouble();
-    var x = ((W - mods * m) / 2).roundToDouble();
+    final m = math.max(3, ((w - 40 * k) / (mods + 20)).floor());
+    final shave = m >= 3 ? 1 : 0;
+    c.save();
+    c.scale(1 / k);
+    var x = ((w - mods * m) / 2).floorToDouble();
+    final top = (96 * k).roundToDouble(), barH = (146 * k).roundToDouble();
     for (var i = 0; i < widths.length; i++) {
-      final bw = widths[i] * m;
-      if (i.isEven) c.drawRect(Rect.fromLTWH(x, 96, bw, 146), black);
+      final bw = (widths[i] * m).toDouble();
+      if (i.isEven) c.drawRect(Rect.fromLTWH(x, top, bw - shave, barH), black);
       x += bw;
     }
+    c.restore();
     text(code, W / 2, 248, 30, bold: true, maxW: W - 20, align: TextAlign.center);
     text('${label['testName']} · ${label['place']}', 18, 292, 19, maxW: reprint > 0 ? W - 270 : W - 30);
     final at = DateTime.tryParse(label['printedAt'] as String? ?? '')?.toLocal();
