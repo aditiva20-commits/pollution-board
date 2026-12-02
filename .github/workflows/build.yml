@@ -48,7 +48,7 @@ jobs:
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - name: Generate native projects
         run: |
-          flutter create --platforms=android --org com.pollutionboard --project-name pollution_board .
+          flutter create --platforms=android,ios,windows --org com.pollutionboard --project-name pollution_board .
           python tool/configure_platforms.py
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
@@ -69,7 +69,7 @@ jobs:
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - name: Generate native projects
         run: |
-          flutter create --platforms=ios --org com.pollutionboard --project-name pollution_board .
+          flutter create --platforms=android,ios,windows --org com.pollutionboard --project-name pollution_board .
           python tool/configure_platforms.py
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
@@ -93,7 +93,7 @@ jobs:
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
       - name: Generate native projects
         run: |
-          flutter create --platforms=windows --org com.pollutionboard --project-name pollution_board .
+          flutter create --platforms=android,ios,windows --org com.pollutionboard --project-name pollution_board .
           python tool/configure_platforms.py
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
