@@ -4,8 +4,8 @@ class AppConfig {
   static const appName = 'Pollution Board';
 
   /// Default server; users can change it on the login screen (Server settings).
-  /// 10.0.2.2 reaches the host computer from the Android emulator.
-  static const defaultApiBase = String.fromEnvironment('API_BASE', defaultValue: 'http://10.0.2.2:8080/api');
+  /// Hosted on Render (free plan). For a local server use e.g. http://10.0.2.2:8080/api (Android emulator).
+  static const defaultApiBase = String.fromEnvironment('API_BASE', defaultValue: 'https://pollution-board-api.onrender.com/api');
 
   /// Show the demo account list on the login screen.
   static const showDemoAccounts = bool.fromEnvironment('SHOW_DEMO', defaultValue: true);

@@ -11,7 +11,7 @@ on:
 
 env:
   FLUTTER_VERSION: '3.29.3'
-  API_BASE: ${{ vars.API_BASE || 'http://10.0.2.2:8080/api' }}
+  API_BASE: ${{ vars.API_BASE || 'https://pollution-board-api.onrender.com/api' }}
 
 jobs:
   backend:
