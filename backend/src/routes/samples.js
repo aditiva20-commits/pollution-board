@@ -1,9 +1,9 @@
 import { Router } from 'express';
 import { query, tx } from '../db.js';
-import { ah, bad, conflict, notFound, str, sha256, sha256File, iso } from '../util.js';
+import { ah, bad, conflict, notFound, str, sha256, iso } from '../util.js';
 import { requireRole } from '../auth.js';
 import { appendEvent, getSubRow, subDetail, evidence, sealPayload, verifyChain } from '../custody.js';
-import { filePath, stat, readStream } from '../storage.js';
+import { stat, readStream, hashStored } from '../storage.js';
 
 const r = Router();
 const code = (req) => String(req.params.code || '').trim().toUpperCase();
@@ -18,7 +18,7 @@ async function integrity(s) {
   const items = [];
   for (const m of ev.media) {
     let ok = false, note = null;
-    try { ok = (await sha256File(filePath(m.storage_key))) === m.sha256; if (!ok) note = 'file content changed'; }
+    try { ok = (await hashStored(m.storage_key)) === m.sha256; if (!ok) note = 'file content changed'; }
     catch { note = 'file missing'; }
     items.push({ label: m.kind === 'photo' ? 'Photo' : m.kind === 'video' ? 'Sealing video' : 'Reprint video', mediaId: m.id, ok, note });
   }

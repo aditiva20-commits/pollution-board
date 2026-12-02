@@ -151,7 +151,8 @@ test('full custody workflow with tamper protections', async () => {
   const rc = await call(lab, 'POST', `/samples/${water.sampleCode}/receipt`, { condition: 'intact', remark: 'Both labels intact' });
   assert.equal(rc.status, 201); assert.equal(rc.data.labReceipt.integrityOk, true);
 
-  // --- tampering with a stored file is detected
+  // --- tampering with a stored file is detected (local disk driver)
+  if ((process.env.STORAGE_DRIVER || 'local') !== 'local') return;
   const row = (await query('SELECT storage_key FROM media WHERE id=$1', [vid.id])).rows[0];
   await fs.chmod(filePath(row.storage_key), 0o644);
   await fs.appendFile(filePath(row.storage_key), 'x');

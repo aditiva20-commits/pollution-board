@@ -76,10 +76,11 @@ class Api {
     req.headers.addAll({'Content-Type': 'application/json', ...authHeader});
     if (body != null) req.body = jsonEncode(body);
     try {
-      final streamed = await _client.send(req).timeout(const Duration(seconds: 40));
+      // 90 s: a free-plan server that was asleep takes up to a minute to wake up
+      final streamed = await _client.send(req).timeout(const Duration(seconds: 90));
       return _decode(await http.Response.fromStream(streamed));
     } on TimeoutException {
-      throw ApiException(0, 'timeout', 'The server did not respond. Check your internet connection.');
+      throw ApiException(0, 'timeout', 'The server did not respond. If it was asleep it may still be starting – try again in a minute.');
     } on SocketException {
       throw ApiException(0, 'offline', 'Cannot reach the server. Check your internet connection.');
     } on http.ClientException catch (e) {

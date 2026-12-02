@@ -93,12 +93,13 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
     final cams = await availableCameras();
     if (cams.isEmpty) throw Exception('No camera found on this device');
     final cam = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
-    var c = CameraController(cam, ResolutionPreset.high, enableAudio: true);
+    // 480p at ~1.2 Mbit/s ≈ 9 MB per minute: clear enough to read labels, small enough for field uploads.
+    var c = CameraController(cam, ResolutionPreset.medium, enableAudio: true, videoBitrate: 1200000, audioBitrate: 64000);
     try {
       await c.initialize();
     } catch (_) {
       await c.dispose();
-      c = CameraController(cam, ResolutionPreset.high, enableAudio: false); // no microphone / permission
+      c = CameraController(cam, ResolutionPreset.medium, enableAudio: false, videoBitrate: 1200000); // no microphone / permission
       await c.initialize();
     }
     _cam = c;
