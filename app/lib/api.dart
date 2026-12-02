@@ -1,0 +1,150 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:http/http.dart' as http;
+import 'package:http_parser/http_parser.dart';
+
+import 'config.dart';
+
+class ApiException implements Exception {
+  final int status;
+  final String code;
+  final String message;
+  ApiException(this.status, this.code, this.message);
+  bool get isNetwork => status == 0;
+  @override
+  String toString() => message;
+}
+
+typedef Json = Map<String, dynamic>;
+
+/// Thin REST client for the Pollution Board API.
+class Api {
+  Api._();
+  static final Api I = Api._();
+
+  final _store = const FlutterSecureStorage();
+  final _client = http.Client();
+  String baseUrl = AppConfig.defaultApiBase;
+  String? token;
+  void Function()? onUnauthorized;
+
+  Future<void> load() async {
+    try {
+      baseUrl = (await _store.read(key: 'api_base')) ?? AppConfig.defaultApiBase;
+      token = await _store.read(key: 'token');
+    } catch (_) {
+      token = null;
+    }
+  }
+
+  Future<void> setBaseUrl(String url) async {
+    var u = url.trim();
+    while (u.endsWith('/')) {
+      u = u.substring(0, u.length - 1);
+    }
+    if (!u.endsWith('/api')) u = '$u/api';
+    baseUrl = u;
+    await _store.write(key: 'api_base', value: u);
+  }
+
+  Future<void> setToken(String? t) async {
+    token = t;
+    if (t == null) {
+      await _store.delete(key: 'token');
+    } else {
+      await _store.write(key: 'token', value: t);
+    }
+  }
+
+  Map<String, String> get authHeader => {if (token != null) 'Authorization': 'Bearer $token'};
+  String mediaUrl(String id) => '$baseUrl/media/$id/file';
+
+  Future<dynamic> get(String path) => _send('GET', path);
+  Future<dynamic> post(String path, [Object? body]) => _send('POST', path, body);
+  Future<dynamic> put(String path, Object? body) => _send('PUT', path, body);
+  Future<dynamic> delete(String path) => _send('DELETE', path);
+
+  Future<Json> getMap(String path) async => Json.from(await get(path) as Map);
+  Future<List<Json>> getList(String path) async =>
+      (await get(path) as List).map((e) => Json.from(e as Map)).toList();
+
+  Future<dynamic> _send(String method, String path, [Object? body]) async {
+    final req = http.Request(method, Uri.parse('$baseUrl$path'));
+    req.headers.addAll({'Content-Type': 'application/json', ...authHeader});
+    if (body != null) req.body = jsonEncode(body);
+    try {
+      final streamed = await _client.send(req).timeout(const Duration(seconds: 40));
+      return _decode(await http.Response.fromStream(streamed));
+    } on TimeoutException {
+      throw ApiException(0, 'timeout', 'The server did not respond. Check your internet connection.');
+    } on SocketException {
+      throw ApiException(0, 'offline', 'Cannot reach the server. Check your internet connection.');
+    } on http.ClientException catch (e) {
+      throw ApiException(0, 'offline', 'Connection problem: ${e.message}');
+    } on HandshakeException {
+      throw ApiException(0, 'tls', 'Secure connection to the server failed.');
+    }
+  }
+
+  dynamic _decode(http.Response res) {
+    dynamic data;
+    try {
+      data = res.body.isEmpty ? null : jsonDecode(res.body);
+    } catch (_) {
+      data = null;
+    }
+    if (res.statusCode >= 200 && res.statusCode < 300) return data;
+    final msg = data is Map && data['error'] != null ? data['error'].toString() : 'Server error (${res.statusCode})';
+    final code = data is Map && data['code'] != null ? data['code'].toString() : 'http_${res.statusCode}';
+    if (res.statusCode == 401 && token != null) onUnauthorized?.call();
+    throw ApiException(res.statusCode, code, msg);
+  }
+
+  /// Upload a photo or video. The server re-hashes and rejects the file if the hash differs.
+  Future<Json> upload({
+    required String subId,
+    required String kind,
+    required String path,
+    required String sha256,
+    required String mime,
+    DateTime? capturedAt,
+    int? durationMs,
+    String source = 'in_app_camera',
+    String? reprintId,
+    Map<String, dynamic>? meta,
+  }) async {
+    final req = http.MultipartRequest('POST', Uri.parse('$baseUrl/subs/$subId/media'));
+    req.headers.addAll(authHeader);
+    req.fields['kind'] = kind;
+    req.fields['sha256'] = sha256;
+    req.fields['source'] = source;
+    if (capturedAt != null) req.fields['capturedAt'] = capturedAt.toUtc().toIso8601String();
+    if (durationMs != null) req.fields['durationMs'] = '$durationMs';
+    if (reprintId != null) req.fields['reprintId'] = reprintId;
+    if (meta != null) req.fields['meta'] = jsonEncode(meta);
+    final parts = mime.split('/');
+    final ext = path.contains('.') ? path.substring(path.lastIndexOf('.')) : '';
+    req.files.add(await http.MultipartFile.fromPath('file', path,
+        filename: '$kind$ext', contentType: MediaType(parts.first, parts.length > 1 ? parts[1] : 'octet-stream')));
+    try {
+      final streamed = await _client.send(req).timeout(const Duration(minutes: 30));
+      return Json.from(_decode(await http.Response.fromStream(streamed)) as Map);
+    } on TimeoutException {
+      throw ApiException(0, 'timeout', 'Upload timed out. It will be retried.');
+    } on SocketException {
+      throw ApiException(0, 'offline', 'No connection. The file is saved on this device and will be retried.');
+    } on http.ClientException catch (e) {
+      throw ApiException(0, 'offline', 'Upload interrupted: ${e.message}');
+    }
+  }
+
+  /// Download a media file to a local path (used on Windows to open videos externally).
+  Future<void> download(String mediaId, File target) async {
+    final res = await _client.get(Uri.parse(mediaUrl(mediaId)), headers: authHeader);
+    if (res.statusCode != 200) throw ApiException(res.statusCode, 'download', 'Download failed (${res.statusCode})');
+    await target.writeAsBytes(res.bodyBytes, flush: true);
+  }
+}

@@ -1,0 +1,94 @@
+import { Router } from 'express';
+import { query, tx } from '../db.js';
+import { ah, bad, conflict, notFound, str, sha256, sha256File, iso } from '../util.js';
+import { requireRole } from '../auth.js';
+import { appendEvent, getSubRow, subDetail, evidence, sealPayload, verifyChain } from '../custody.js';
+import { filePath, stat, readStream } from '../storage.js';
+
+const r = Router();
+const code = (req) => String(req.params.code || '').trim().toUpperCase();
+
+/** Look up a sealed sample by its barcode */
+r.get('/samples/:code', ah(async (req, res) => {
+  res.json(await subDetail(await getSubRow('s.sample_code', code(req), req.user)));
+}));
+
+async function integrity(s) {
+  const ev = await evidence(s.id);
+  const items = [];
+  for (const m of ev.media) {
+    let ok = false, note = null;
+    try { ok = (await sha256File(filePath(m.storage_key))) === m.sha256; if (!ok) note = 'file content changed'; }
+    catch { note = 'file missing'; }
+    items.push({ label: m.kind === 'photo' ? 'Photo' : m.kind === 'video' ? 'Sealing video' : 'Reprint video', mediaId: m.id, ok, note });
+  }
+  let sealOk = null;
+  if (s.status === 'sealed') sealOk = sha256(sealPayload(s, ev.photos, ev.videos, ev.originalPrints)) === s.seal_hash;
+  const chain = await verifyChain(s.id);
+  items.push({ label: 'Sealed record (details, GPS, photos, video, labels)', ok: sealOk === true, note: sealOk === null ? 'not sealed' : sealOk ? null : 'record differs from seal' });
+  items.push({ label: `Custody log (${chain.count} events, hash-chained)`, ok: chain.ok, note: chain.ok ? null : `chain broken at event ${chain.brokenAt}` });
+  return { ok: items.every((i) => i.ok), items, checkedAt: new Date().toISOString() };
+}
+
+r.post('/samples/:code/verify', ah(async (req, res) => {
+  const s = await getSubRow('s.sample_code', code(req), req.user);
+  const report = await integrity(s);
+  await tx((c) => appendEvent(c, s.id, req.user.id, 'integrity_check', `Integrity check by ${req.user.name}: ${report.ok ? 'PASS' : 'FAIL'}`, { data: report }));
+  res.json(report);
+}));
+
+r.post('/samples/:code/receipt', requireRole('lab', 'admin'), ah(async (req, res) => {
+  const s = await getSubRow('s.sample_code', code(req), req.user);
+  if (s.status !== 'sealed') throw conflict('Sample is not sealed', 'bad_state');
+  const condition = String(req.body.condition || '');
+  if (!['intact', 'damaged'].includes(condition)) throw bad('condition must be intact or damaged');
+  const remark = str(req.body.remark, { min: condition === 'damaged' ? 5 : 0, max: 1000, name: 'Remark' });
+  const report = await integrity(s);
+  await tx(async (c) => {
+    try {
+      await c.query(`INSERT INTO lab_receipts (sub_id, received_by, seal_condition, remark, integrity_ok, integrity_report) VALUES ($1,$2,$3,$4,$5,$6)`,
+        [s.id, req.user.id, condition, remark || null, report.ok, report]);
+    } catch (e) { if (e.code === '23505') throw conflict('Receipt already recorded', 'duplicate'); throw e; }
+    await appendEvent(c, s.id, req.user.id, 'lab_received', `Received at lab · seal ${condition.toUpperCase()} · integrity ${report.ok ? 'PASS' : 'FAIL'}${remark ? ' · ' + remark : ''}`);
+  });
+  res.status(201).json(await subDetail(s));
+}));
+
+/** Stream an evidence file (supports Range for video players) */
+r.get('/media/:id/file', ah(async (req, res) => {
+  const m = (await query('SELECT * FROM media WHERE id=$1', [req.params.id])).rows[0];
+  if (!m) throw notFound('File not found');
+  await getSubRow('s.id', m.sub_id, req.user);
+  const st = await stat(m.storage_key).catch(() => null);
+  if (!st) throw notFound('File missing from storage');
+  res.setHeader('Content-Type', m.mime || 'application/octet-stream');
+  res.setHeader('Accept-Ranges', 'bytes');
+  res.setHeader('X-Content-SHA256', m.sha256);
+  res.setHeader('Cache-Control', 'private, max-age=3600');
+  const range = /bytes=(\d*)-(\d*)/.exec(req.headers.range || '');
+  if (range) {
+    const start = range[1] ? Number(range[1]) : Math.max(0, st.size - Number(range[2]));
+    const end = range[1] && range[2] ? Math.min(Number(range[2]), st.size - 1) : st.size - 1;
+    if (start >= st.size || start > end) { res.status(416).setHeader('Content-Range', `bytes */${st.size}`); return res.end(); }
+    res.status(206).setHeader('Content-Range', `bytes ${start}-${end}/${st.size}`);
+    res.setHeader('Content-Length', end - start + 1);
+    return readStream(m.storage_key, { start, end }).pipe(res);
+  }
+  res.setHeader('Content-Length', st.size);
+  readStream(m.storage_key).pipe(res);
+}));
+
+/** Lab dashboard: recently sealed samples in the region */
+r.get('/samples', ah(async (req, res) => {
+  const params = [];
+  let where = `s.status='sealed'`;
+  if (req.user.role !== 'admin') { params.push(req.user.region_code); where += ` AND t.region_code=$1`; }
+  const { rows } = await query(`SELECT s.id, s.sample_code, s.sealed_at, tt.name AS test_name, t.site_name, t.village, u.name AS officer,
+      l.seal_condition FROM sub_transactions s JOIN transactions t ON t.id=s.txn_id JOIN test_types tt ON tt.code=s.test_code
+      JOIN users u ON u.id=s.officer_id LEFT JOIN lab_receipts l ON l.sub_id=s.id
+      WHERE ${where} ORDER BY s.sealed_at DESC LIMIT 200`, params);
+  res.json(rows.map((x) => ({ id: x.id, sampleCode: x.sample_code, sealedAt: iso(x.sealed_at), testName: x.test_name,
+    site: `${x.site_name}, ${x.village}`, officer: x.officer, received: x.seal_condition })));
+}));
+
+export default r;

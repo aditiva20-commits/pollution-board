@@ -1,0 +1,52 @@
+name: pollution_board
+description: Pollution Board – tamper-evident field sample collection and chain of custody.
+publish_to: 'none'
+version: 1.0.0+1
+
+environment:
+  sdk: '>=3.5.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  http: ^1.2.2
+  http_parser: ^4.0.2
+  flutter_secure_storage: ^9.2.2
+  geolocator: ^13.0.2
+  camera: ^0.11.0+2
+  camera_windows: ^0.2.6
+  flutter_blue_plus: ^1.35.3
+  permission_handler: ^11.3.1
+  printing: ^5.13.4
+  pdf: ^3.11.1
+  crypto: ^3.0.6
+  path_provider: ^2.1.5
+  video_player: ^2.9.2
+  mobile_scanner: ^6.0.2
+  wakelock_plus: ^1.2.8
+  url_launcher: ^6.3.1
+  image: ^4.3.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+  flutter_launcher_icons: ^0.14.2
+
+flutter:
+  uses-material-design: true
+  assets:
+    - assets/images/
+
+# App icon is generated from the logo:  dart run flutter_launcher_icons
+flutter_launcher_icons:
+  android: true
+  ios: true
+  remove_alpha_ios: true
+  image_path: assets/images/logo.png
+  adaptive_icon_background: "#FFFFFF"
+  adaptive_icon_foreground: assets/images/logo.png
+  windows:
+    generate: true
+    image_path: assets/images/logo.png
+    icon_size: 256

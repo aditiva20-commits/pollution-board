@@ -1,0 +1,102 @@
+# Builds the backend tests, the Android APK, the iPhone app and the Windows app.
+# Push this repository to GitHub → Actions tab → "Build Pollution Board" → download the artifacts.
+# Optional repository variable (Settings → Secrets and variables → Actions → Variables):
+#   API_BASE = https://your-server/api   (baked in as the default server; users can still change it)
+name: Build Pollution Board
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+env:
+  FLUTTER_VERSION: '3.29.3'
+  API_BASE: ${{ vars.API_BASE || 'http://10.0.2.2:8080/api' }}
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env: { POSTGRES_USER: pb, POSTGRES_PASSWORD: pb, POSTGRES_DB: pollution_board }
+        ports: ['5432:5432']
+        options: --health-cmd "pg_isready -U pb" --health-interval 5s --health-retries 20
+    defaults: { run: { working-directory: backend } }
+    env:
+      DATABASE_URL: postgres://pb:pb@localhost:5432/pollution_board
+      JWT_SECRET: ci-only-secret
+      STORAGE_DIR: /tmp/pb-storage
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm ci
+      - run: npm run migrate && npm run seed
+      - run: npm test
+
+  android:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: '17' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - name: Generate native projects
+        run: |
+          flutter create --platforms=android --org com.pollutionboard --project-name pollution_board .
+          python tool/configure_platforms.py
+      - run: flutter pub get
+      - run: dart run flutter_launcher_icons
+      - run: flutter test
+      - run: flutter build apk --release --dart-define=API_BASE=${{ env.API_BASE }}
+      - run: cp build/app/outputs/flutter-apk/app-release.apk PollutionBoard.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: PollutionBoard-android-apk, path: app/PollutionBoard.apk }
+
+  ios:
+    runs-on: macos-latest
+    defaults: { run: { working-directory: app } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - name: Generate native projects
+        run: |
+          flutter create --platforms=ios --org com.pollutionboard --project-name pollution_board .
+          python tool/configure_platforms.py
+      - run: flutter pub get
+      - run: dart run flutter_launcher_icons
+      - name: Build (unsigned)
+        run: flutter build ios --release --no-codesign --dart-define=API_BASE=${{ env.API_BASE }}
+      - name: Package unsigned IPA
+        run: |
+          mkdir -p Payload && cp -R build/ios/iphoneos/Runner.app Payload/
+          zip -qr PollutionBoard-unsigned.ipa Payload
+      - uses: actions/upload-artifact@v4
+        with: { name: PollutionBoard-ios-unsigned-ipa, path: app/PollutionBoard-unsigned.ipa }
+
+  windows:
+    runs-on: windows-latest
+    defaults: { run: { working-directory: app, shell: bash } }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - uses: subosito/flutter-action@v2
+        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
+      - name: Generate native projects
+        run: |
+          flutter create --platforms=windows --org com.pollutionboard --project-name pollution_board .
+          python tool/configure_platforms.py
+      - run: flutter pub get
+      - run: dart run flutter_launcher_icons
+      - run: flutter build windows --release --dart-define=API_BASE=${{ env.API_BASE }}
+      - uses: actions/upload-artifact@v4
+        with: { name: PollutionBoard-windows, path: app/build/windows/x64/runner/Release/ }

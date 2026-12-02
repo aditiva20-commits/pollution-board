@@ -1,0 +1,161 @@
+// End-to-end test of the custody workflow against a real PostgreSQL database.
+// Needs: DATABASE_URL pointing at a migrated + seeded database. Run: npm test
+import { test, before, after } from 'node:test';
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import { createApp } from '../src/app.js';
+import { ensureStorage, filePath } from '../src/storage.js';
+import { pool, query } from '../src/db.js';
+
+let server, base;
+const PW = process.env.DEMO_PASSWORD || 'Demo@1234';
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
+
+before(async () => {
+  await ensureStorage();
+  server = createApp().listen(0);
+  base = `http://127.0.0.1:${server.address().port}/api`;
+});
+after(async () => { server.close(); await pool.end(); });
+
+async function call(token, method, path, body) {
+  const res = await fetch(base + path, {
+    method, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) },
+    body: body ? JSON.stringify(body) : undefined,
+  });
+  const data = res.headers.get('content-type')?.includes('json') ? await res.json() : await res.text();
+  return { status: res.status, data };
+}
+const login = async (email, mobile, regionCode = 'LKO') => {
+  const r = await call(null, 'POST', '/auth/login', { regionCode, email, mobile, password: PW });
+  assert.equal(r.status, 200, JSON.stringify(r.data));
+  return r.data.token;
+};
+async function upload(token, subId, kind, bytes, extra = {}) {
+  const fd = new FormData();
+  fd.append('kind', kind);
+  fd.append('sha256', extra.sha256 ?? sha(bytes));
+  fd.append('capturedAt', new Date().toISOString());
+  fd.append('source', 'in_app_camera');
+  if (extra.reprintId) fd.append('reprintId', extra.reprintId);
+  fd.append('file', new Blob([bytes], { type: kind === 'photo' ? 'image/jpeg' : 'video/mp4' }), kind === 'photo' ? 'p.jpg' : 'v.mp4');
+  const res = await fetch(`${base}/subs/${subId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
+  return { status: res.status, data: await res.json() };
+}
+
+test('full custody workflow with tamper protections', async () => {
+  // --- login rules
+  const wrongRegion = await call(null, 'POST', '/auth/login', { regionCode: 'KNP', email: 'ravi@demo.pb.gov.in', mobile: '9876500001', password: PW });
+  assert.equal(wrongRegion.status, 401);
+  const wrongMobile = await call(null, 'POST', '/auth/login', { regionCode: 'LKO', email: 'ravi@demo.pb.gov.in', mobile: '9999999999', password: PW });
+  assert.equal(wrongMobile.status, 401);
+  const ravi = await login('ravi@demo.pb.gov.in', '9876500001');
+  const priya = await login('priya@demo.pb.gov.in', '9876500002');
+  const anil = await login('anil@demo.pb.gov.in', '9876500009');
+  const lab = await login('lab@demo.pb.gov.in', '9876500010');
+  const suresh = await login('suresh@demo.pb.gov.in', '9876500003', 'KNP');
+
+  // --- transaction with two sub-transactions
+  const types = (await call(ravi, 'GET', '/test-types')).data;
+  assert.ok(types.length >= 9);
+  const t = await call(ravi, 'POST', '/transactions', { siteName: 'Gomti outfall near Daliganj', village: 'Daliganj', district: 'Lucknow', purpose: 'Complaint', tests: ['SURFACE_WATER', 'SOIL'] });
+  assert.equal(t.status, 201, JSON.stringify(t.data));
+  assert.equal(t.data.subs.length, 2);
+  const water = t.data.subs.find((s) => s.testCode === 'SURFACE_WATER');
+  const soil = t.data.subs.find((s) => s.testCode === 'SOIL');
+  assert.match(water.sampleCode, /^LKO\d{4}-\d{4}-SW1$/);
+
+  // other region cannot see it
+  assert.equal((await call(suresh, 'GET', `/transactions/${t.data.id}`)).status, 403);
+
+  // --- different officers take different tests
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/claim`)).status, 200);
+  assert.equal((await call(priya, 'POST', `/subs/${soil.id}/claim`)).status, 200);
+  assert.equal((await call(priya, 'POST', `/subs/${water.id}/claim`)).status, 409, 'already claimed');
+  assert.equal((await call(priya, 'PUT', `/subs/${water.id}/details`, { fields: {} })).status, 403, 'not her test');
+
+  // --- details, GPS
+  const fields = { waterBody: 'Gomti', point: 'Downstream', depthM: '0.3', container: 'PET 1 L', volumeMl: '1000', preservative: 'None (ice box 4 °C)', tempC: '22' };
+  assert.equal((await call(ravi, 'PUT', `/subs/${water.id}/details`, { fields: { ...fields, point: 'Somewhere' } })).status, 400);
+  assert.equal((await call(ravi, 'PUT', `/subs/${water.id}/details`, { fields, remarks: 'Foul smell, dark colour' })).status, 200);
+  assert.equal((await call(ravi, 'PUT', `/subs/${water.id}/location`, { lat: 26.87, lng: 80.93, accuracy: 400 })).status, 400, 'weak GPS rejected');
+  assert.equal((await call(ravi, 'PUT', `/subs/${water.id}/location`, { lat: 26.8712, lng: 80.9301, accuracy: 8 })).status, 200);
+
+  // --- photos (hash must match)
+  const p1 = crypto.randomBytes(5000), p2 = crypto.randomBytes(6000);
+  assert.equal((await upload(ravi, water.id, 'photo', p1, { sha256: sha(p2) })).status, 409, 'hash mismatch detected');
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/prints`, { copy: 'H' })).status, 409, 'cannot print before photos');
+  assert.equal((await upload(ravi, water.id, 'photo', p1)).status, 201);
+  assert.equal((await upload(ravi, water.id, 'photo', p2)).status, 201);
+
+  // --- labels: each original prints once; a jammed print can be retried
+  const h = await call(ravi, 'POST', `/subs/${water.id}/prints`, { copy: 'H', printer: 'BT-58', videoOffsetMs: 41000 });
+  assert.equal(h.status, 201); assert.equal(h.data.label.copy, 'H');
+  const v1 = await call(ravi, 'POST', `/subs/${water.id}/prints`, { copy: 'V', printer: 'BT-58' });
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/prints/${v1.data.printId}/failed`, { reason: 'paper jam' })).status, 200);
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/prints`, { copy: 'V', printer: 'BT-58' })).status, 201, 'retry after failure');
+  const dup = await call(ravi, 'POST', `/subs/${water.id}/prints`, { copy: 'H' });
+  assert.equal(dup.status, 409); assert.equal(dup.data.code, 'already_printed');
+
+  // --- device events + video + seal
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/events`, { events: [
+    { type: 'recording_started', message: 'Recording started', videoOffsetMs: 0, clientAt: new Date().toISOString() },
+    { type: 'checklist', message: 'Sample packed and sealed on camera', videoOffsetMs: 30000 }] })).status, 200);
+  const checklist = { sampleCollected: true, packedAndSealed: true, labelHApplied: true, labelVApplied: true };
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/seal`, { checklist })).status, 409, 'video required');
+  const video = crypto.randomBytes(200000);
+  assert.equal((await upload(ravi, water.id, 'video', video)).status, 201);
+  assert.equal((await upload(ravi, water.id, 'video', crypto.randomBytes(9000))).status, 201, 'second segment after interruption');
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/seal`, { checklist: { ...checklist, labelVApplied: false } })).status, 409);
+  const sealed = await call(ravi, 'POST', `/subs/${water.id}/seal`, { checklist, videoGps: { lat: 26.8713, lng: 80.9302, accuracy: 6 } });
+  assert.equal(sealed.status, 200, JSON.stringify(sealed.data));
+  assert.equal(sealed.data.status, 'sealed');
+  assert.match(sealed.data.sealHash, /^[0-9a-f]{64}$/);
+  assert.equal((await call(ravi, 'PUT', `/subs/${water.id}/details`, { fields })).status, 409, 'sealed is read-only');
+
+  // database itself refuses edits to sealed evidence and the log
+  await assert.rejects(query(`UPDATE sub_transactions SET remarks='edited' WHERE id=$1`, [water.id]), /immutable/);
+  await assert.rejects(query(`DELETE FROM custody_events WHERE sub_id=$1`, [water.id]), /append-only/);
+  await assert.rejects(query(`UPDATE label_prints SET copy='V' WHERE sub_id=$1`, [water.id]), /immutable/);
+
+  // --- reprint: request, self-approval blocked, supervisor approves, print once, relabel video, complete
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/reprints`, { copies: ['V'], reason: 'short' })).status, 400);
+  const rq = await call(ravi, 'POST', `/subs/${water.id}/reprints`, { copies: ['V'], reason: 'Label V torn while tying the seal in rain' });
+  assert.equal(rq.status, 201);
+  const reprint = rq.data.reprints[0];
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/prints`, { copy: 'V', reprintId: reprint.id })).status, 409, 'not yet approved');
+  assert.equal((await call(ravi, 'POST', `/reprints/${reprint.id}/decision`, { approve: true })).status, 403, 'officer cannot approve');
+  const queue = (await call(anil, 'GET', '/reprints?status=pending')).data;
+  assert.ok(queue.some((x) => x.id === reprint.id));
+  assert.equal((await call(anil, 'POST', `/reprints/${reprint.id}/decision`, { approve: true, remark: 'OK, record relabelling' })).status, 200);
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/prints`, { copy: 'H', reprintId: reprint.id })).status, 409, 'only approved copy');
+  const rpv = await call(ravi, 'POST', `/subs/${water.id}/prints`, { copy: 'V', reprintId: reprint.id });
+  assert.equal(rpv.status, 201); assert.equal(rpv.data.label.reprintNo, 1); assert.equal(rpv.data.label.approvedBy, 'Anil Verma');
+  assert.equal((await call(ravi, 'POST', `/subs/${water.id}/prints`, { copy: 'V', reprintId: reprint.id })).status, 409, 'reprint prints once');
+  assert.equal((await call(ravi, 'POST', `/reprints/${reprint.id}/complete`)).status, 409, 'video required');
+  assert.equal((await upload(ravi, water.id, 'reprint_video', crypto.randomBytes(50000), { reprintId: reprint.id })).status, 201);
+  const done = await call(ravi, 'POST', `/reprints/${reprint.id}/complete`);
+  assert.equal(done.status, 200); assert.equal(done.data.reprints[0].status, 'printed');
+
+  // --- lab: lookup, integrity pass, receipt
+  const found = await call(lab, 'GET', `/samples/${water.sampleCode}`);
+  assert.equal(found.status, 200); assert.equal(found.data.media.length, 5);
+  assert.ok(found.data.flags.some((f) => f.includes('2 segments')));
+  const ok = await call(lab, 'POST', `/samples/${water.sampleCode}/verify`);
+  assert.equal(ok.data.ok, true, JSON.stringify(ok.data));
+  const vid = found.data.media.find((m) => m.kind === 'video' && m.sizeBytes === 200000);
+  const file = await fetch(`${base}/media/${vid.id}/file`, { headers: { Authorization: `Bearer ${lab}`, Range: 'bytes=0-99' } });
+  assert.equal(file.status, 206); assert.equal((await file.arrayBuffer()).byteLength, 100);
+  assert.equal((await call(ravi, 'POST', `/samples/${water.sampleCode}/receipt`, { condition: 'intact' })).status, 403);
+  const rc = await call(lab, 'POST', `/samples/${water.sampleCode}/receipt`, { condition: 'intact', remark: 'Both labels intact' });
+  assert.equal(rc.status, 201); assert.equal(rc.data.labReceipt.integrityOk, true);
+
+  // --- tampering with a stored file is detected
+  const row = (await query('SELECT storage_key FROM media WHERE id=$1', [vid.id])).rows[0];
+  await fs.chmod(filePath(row.storage_key), 0o644);
+  await fs.appendFile(filePath(row.storage_key), 'x');
+  const bad = await call(lab, 'POST', `/samples/${water.sampleCode}/verify`);
+  assert.equal(bad.data.ok, false);
+  assert.ok(bad.data.items.some((i) => i.note === 'file content changed'));
+});
