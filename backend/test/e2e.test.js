@@ -151,6 +151,28 @@ test('full custody workflow with tamper protections', async () => {
   const rc = await call(lab, 'POST', `/samples/${water.sampleCode}/receipt`, { condition: 'intact', remark: 'Both labels intact' });
   assert.equal(rc.status, 201); assert.equal(rc.data.labReceipt.integrityOk, true);
 
+  // --- reprint requested DURING the sealing video blocks sealing until approved AND printed
+  const sf = { depthCm: '15', landUse: 'Agricultural', pattern: 'Grab', cores: '5', suspected: '', weightG: '500' };
+  assert.equal((await call(priya, 'PUT', `/subs/${soil.id}/details`, { fields: sf })).status, 200);
+  assert.equal((await call(priya, 'PUT', `/subs/${soil.id}/location`, { lat: 26.87, lng: 80.93, accuracy: 9 })).status, 200);
+  await upload(priya, soil.id, 'photo', crypto.randomBytes(2000)); await upload(priya, soil.id, 'photo', crypto.randomBytes(2000));
+  assert.equal((await call(priya, 'POST', `/subs/${soil.id}/prints`, { copy: 'H' })).status, 201);
+  assert.equal((await call(priya, 'POST', `/subs/${soil.id}/prints`, { copy: 'V' })).status, 201);
+  await upload(priya, soil.id, 'video', crypto.randomBytes(30000));
+  const srq = await call(priya, 'POST', `/subs/${soil.id}/reprints`, { copies: ['V'], reason: 'Power cut while printing label V' });
+  assert.equal(srq.status, 201);
+  const sRep = srq.data.reprints[0];
+  const sealBlocked = await call(priya, 'POST', `/subs/${soil.id}/seal`, { checklist });
+  assert.equal(sealBlocked.status, 409); assert.equal(sealBlocked.data.code, 'reprint_pending');
+  assert.equal((await call(anil, 'POST', `/reprints/${sRep.id}/decision`, { approve: true })).status, 200);
+  const sealBlocked2 = await call(priya, 'POST', `/subs/${soil.id}/seal`, { checklist });
+  assert.equal(sealBlocked2.status, 409); assert.equal(sealBlocked2.data.code, 'reprint_not_printed');
+  assert.equal((await call(priya, 'POST', `/subs/${soil.id}/prints`, { copy: 'V', reprintId: sRep.id })).status, 201);
+  const soilSealed = await call(priya, 'POST', `/subs/${soil.id}/seal`, { checklist });
+  assert.equal(soilSealed.status, 200, JSON.stringify(soilSealed.data));
+  assert.equal(soilSealed.data.reprints[0].status, 'printed');
+  assert.ok(soilSealed.data.events.some((e) => e.type === 'reprint_completed'));
+
   // --- reports for the web portal
   const sum = await call(anil, 'GET', '/reports/summary');
   assert.equal(sum.status, 200);

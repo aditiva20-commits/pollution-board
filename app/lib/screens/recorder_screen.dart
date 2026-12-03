@@ -53,6 +53,12 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
   final _segments = <_Seg>[];
   final _checks = <String, bool>{};
   final _issued = <String>{};
+  // A reprint asked for during the sealing video: must be approved AND printed before sealing.
+  Json? _openReprint;
+  final _reprintPrinted = <String>{};
+  Timer? _poll;
+  // Print failures the server has not heard about yet (e.g. network dropped) – retried until delivered.
+  final _unreportedFailures = <Json>[];
   final _labels = <(String, Uint8List)>[];
   GeoFix? _videoGeo;
 
@@ -61,7 +67,14 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
   String get _code => widget.sub['sampleCode'] as String;
   List<String> get _needed => _isReprint ? (widget.reprint!['copies'] as List).cast<String>() : const ['H', 'V'];
   Map<String, String> get _checklist => _isReprint ? AppConfig.reprintChecklist : AppConfig.sealChecklist;
-  bool get _canStop => _recording && !_printing && _needed.every(_issued.contains) && _checklist.keys.every((k) => _checks[k] == true);
+  bool get _reprintBlocks {
+    final r = _openReprint;
+    if (r == null || _isReprint) return false;
+    if (r['status'] == 'pending') return true;
+    return r['status'] == 'approved' && !(r['copies'] as List).cast<String>().every(_reprintPrinted.contains);
+  }
+  bool get _canStop =>
+      _recording && !_printing && _needed.every(_issued.contains) && !_reprintBlocks && _unreportedFailures.isEmpty && _checklist.keys.every((k) => _checks[k] == true);
 
   @override
   void initState() {
@@ -73,6 +86,7 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
       for (final p in (widget.sub['prints'] as List).cast<Map>()) {
         if (p['reprintNo'] == 0 && p['status'] == 'sent') _issued.add(p['copy'] as String);
       }
+      _takeOpenReprint(widget.sub);
     }
     WakelockPlus.enable();
     _start();
@@ -83,6 +97,7 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
     WidgetsBinding.instance.removeObserver(this);
     _tick?.cancel();
     _flushTimer?.cancel();
+    _poll?.cancel();
     _cam?.dispose();
     WakelockPlus.disable();
     super.dispose();
@@ -123,7 +138,10 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
       _tick = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
       });
-      _flushTimer = Timer.periodic(const Duration(seconds: 5), (_) => _flushEvents());
+      _flushTimer = Timer.periodic(const Duration(seconds: 5), (_) {
+        _flushEvents();
+        _reportFailures();
+      });
       LocationService.current(timeout: const Duration(seconds: 25)).then((g) {
         _videoGeo = g;
         _event('video_gps', 'GPS ${g.lat.toStringAsFixed(5)}, ${g.lng.toStringAsFixed(5)} ±${g.accuracy.round()} m${g.mocked ? ' MOCK' : ''}');
@@ -210,6 +228,11 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
       showMsg(context, 'No printer selected', error: true);
       return;
     }
+    await _reportFailures();
+    if (_unreportedFailures.isNotEmpty) {
+      if (mounted) showMsg(context, 'Waiting for the network to report the failed print. Try again in a moment.', error: true);
+      return;
+    }
     setState(() => _printing = true);
     for (final copy in _needed.where((c) => !_issued.contains(c)).toList()) {
       Json res;
@@ -236,11 +259,119 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
         _labels.add((copy, png));
         _event('label', '${_isReprint ? 'REPRINT ' : ''}LABEL $copy PRINTED', send: false);
       } catch (e) {
-        try {
-          await Api.I.post('/subs/$_subId/prints/${res['printId']}/failed', {'reason': e.toString()});
-        } catch (_) {}
+        _unreportedFailures.add({'printId': res['printId'], 'reason': e.toString().split('\n').first, 'copy': copy});
         _event('label_failed', 'LABEL $copy PRINT FAILED', send: false);
-        if (mounted) showMsg(context, 'Print failed: $e. Fix the printer and tap Print again.', error: true);
+        await _reportFailures();
+        if (mounted) {
+          showMsg(
+              context,
+              _unreportedFailures.isEmpty
+                  ? 'Label $copy did not print: $e. Fix the printer and tap Print again – no approval needed.'
+                  : 'Label $copy did not print and the network is down. Keep recording – Print becomes available again when the network returns.',
+              error: true);
+        }
+        break;
+      }
+    }
+    if (mounted) setState(() => _printing = false);
+  }
+
+  /// Tells the server that a label it issued never came out of the printer, so it may be printed again.
+  Future<void> _reportFailures() async {
+    for (final f in List<Json>.from(_unreportedFailures)) {
+      try {
+        await Api.I.post('/subs/$_subId/prints/${f['printId']}/failed', {'reason': f['reason']});
+        _unreportedFailures.remove(f);
+      } on ApiException catch (e) {
+        if (e.isNetwork) return; // try again on the next tick
+        _unreportedFailures.remove(f); // too late / already reported: a reprint request is needed
+        _event('label_failed', 'LABEL ${f['copy']} FAILURE NOT ACCEPTED – REQUEST A REPRINT', send: false);
+        if (mounted) showMsg(context, '${e.message}', error: true);
+      }
+    }
+    if (mounted) setState(() {});
+  }
+
+  void _takeOpenReprint(Map sub) {
+    final list = (sub['reprints'] as List? ?? const []).cast<Map>();
+    final open = list.where((r) => r['status'] == 'pending' || r['status'] == 'approved').toList();
+    final prev = _openReprint;
+    if (open.isEmpty) {
+      if (prev != null) {
+        final done = list.firstWhere((r) => r['id'] == prev['id'], orElse: () => const {});
+        if (done['status'] == 'rejected') {
+          _event('reprint_rejected', 'REPRINT #${prev['seqNo']} REJECTED${done['remark'] != null ? ': ${done['remark']}' : ''}', send: false);
+        }
+      }
+      _openReprint = null;
+      _poll?.cancel();
+      return;
+    }
+    final r = Json.from(open.last);
+    if (prev != null && prev['status'] == 'pending' && r['status'] == 'approved') {
+      _event('reprint_approved', 'REPRINT #${r['seqNo']} APPROVED BY ${r['decidedBy'] ?? 'SUPERVISOR'}', send: false);
+    }
+    _openReprint = r;
+    _reprintPrinted.addAll((r['printedCopies'] as List? ?? const []).cast<String>());
+    if (r['status'] == 'pending') {
+      _poll ??= Timer.periodic(const Duration(seconds: 5), (_) => _refreshReprint());
+    } else {
+      _poll?.cancel();
+      _poll = null;
+    }
+  }
+
+  Future<void> _refreshReprint() async {
+    try {
+      final s = await Api.I.getMap('/subs/$_subId');
+      _takeOpenReprint(s);
+      if (mounted) setState(() {});
+    } catch (_) {/* offline: keep waiting */}
+  }
+
+  Future<void> _requestReprint() async {
+    final ok = await requestReprintDialog(context, _subId, videoOffsetMs: _sw.elapsedMilliseconds);
+    if (!ok) return;
+    _event('reprint_requested', 'REPRINT REQUESTED – WAITING FOR SUPERVISOR', send: false);
+    await _refreshReprint();
+  }
+
+  /// Prints the supervisor-approved reprint inside this same sealing video.
+  Future<void> _printApprovedReprint() async {
+    final r = _openReprint;
+    if (r == null) return;
+    if (!PrinterService.I.ready) {
+      showMsg(context, 'No printer selected', error: true);
+      return;
+    }
+    setState(() => _printing = true);
+    for (final copy in (r['copies'] as List).cast<String>().where((c) => !_reprintPrinted.contains(c)).toList()) {
+      Json res;
+      try {
+        res = Json.from(await Api.I.post('/subs/$_subId/prints', {
+          'copy': copy,
+          'reprintId': r['id'],
+          'printer': PrinterService.I.name,
+          'videoOffsetMs': _sw.elapsedMilliseconds,
+        }) as Map);
+      } on ApiException catch (e) {
+        if (e.code == 'already_printed') {
+          _reprintPrinted.add(copy);
+          continue;
+        }
+        if (mounted) showMsg(context, e, error: true);
+        break;
+      }
+      try {
+        final png = await PrinterService.I.printLabel(Json.from(res['label'] as Map));
+        _reprintPrinted.add(copy);
+        _labels.add(('$copy · reprint #${r['seqNo']}', png));
+        _event('label', 'REPRINT #${r['seqNo']} LABEL $copy PRINTED', send: false);
+      } catch (e) {
+        _unreportedFailures.add({'printId': res['printId'], 'reason': e.toString().split('\n').first, 'copy': copy});
+        _event('label_failed', 'REPRINT LABEL $copy PRINT FAILED', send: false);
+        await _reportFailures();
+        if (mounted) showMsg(context, 'Reprint did not print: $e. Fix the printer and tap Print again.', error: true);
         break;
       }
     }
@@ -335,6 +466,40 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
         backgroundColor: Colors.black,
         body: SafeArea(child: _finishing ? _finishingView() : _recordingView()),
       ),
+    );
+  }
+
+  Widget _reprintPanel() {
+    final r = _openReprint!;
+    final copies = (r['copies'] as List).cast<String>();
+    final left = copies.where((c) => !_reprintPrinted.contains(c)).toList();
+    final box = BoxDecoration(color: const Color(0x22FBB315), borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0x88FBB315)));
+    if (r['status'] == 'pending') {
+      return Container(
+        decoration: box,
+        padding: const EdgeInsets.all(12),
+        child: Row(children: [
+          const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white)),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Text('Reprint #${r['seqNo']} of label ${copies.join(' + ')} is waiting for supervisor approval. Keep recording – '
+                'you can print it here as soon as it is approved.', style: const TextStyle(color: Colors.white)),
+          ),
+        ]),
+      );
+    }
+    if (left.isEmpty) {
+      return Container(
+        decoration: box,
+        padding: const EdgeInsets.all(12),
+        child: Text('✓ Reprint #${r['seqNo']} printed. Apply the new label on camera, then Stop & seal.', style: const TextStyle(color: Colors.white)),
+      );
+    }
+    return FilledButton.icon(
+      style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(52)),
+      onPressed: _recording && !_printing ? _printApprovedReprint : null,
+      icon: const Icon(Icons.print),
+      label: Text('Print approved reprint #${r['seqNo']} (${left.join(' + ')})'),
     );
   }
 
@@ -437,7 +602,7 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
             const SizedBox(height: 10),
             FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(52)),
-              onPressed: _recording && !_printing && !_needed.every(_issued.contains) ? _print : null,
+              onPressed: _recording && !_printing && _unreportedFailures.isEmpty && !_needed.every(_issued.contains) ? _print : null,
               icon: _printing ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.print),
               label: Text(_printing
                   ? 'Printing…'
@@ -475,17 +640,18 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
                     : null,
                 title: Text(e.value, style: const TextStyle(color: Colors.white)),
               ),
-            if (!_isReprint)
-              OutlinedButton.icon(
-                onPressed: _recording && _issued.isNotEmpty
-                    ? () async {
-                        final ok = await requestReprintDialog(context, _subId, videoOffsetMs: _sw.elapsedMilliseconds);
-                        if (ok) _event('reprint_requested', 'REPRINT REQUESTED', send: false);
-                      }
-                    : null,
-                icon: const Icon(Icons.report_problem_outlined),
-                label: const Text('A printed label is damaged'),
+            if (_unreportedFailures.isNotEmpty)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text('A failed print is waiting for the network to be reported. Keep recording.', style: TextStyle(color: Colors.orangeAccent)),
               ),
+            if (!_isReprint && _openReprint == null)
+              OutlinedButton.icon(
+                onPressed: _recording && _issued.isNotEmpty && !_printing ? _requestReprint : null,
+                icon: const Icon(Icons.report_problem_outlined),
+                label: const Text('A printed label is damaged / did not print'),
+              ),
+            if (!_isReprint && _openReprint != null) _reprintPanel(),
             const SizedBox(height: 10),
             FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),

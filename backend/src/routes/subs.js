@@ -242,6 +242,14 @@ r.post('/subs/:id/seal', ah(async (req, res) => {
     if (!ev.videos.length) throw conflict('Upload the sealing video first', 'incomplete');
     const copies = ev.originalPrints.map((p) => p.copy);
     if (!copies.includes('H') || !copies.includes('V')) throw conflict('Both labels H and V must be printed', 'incomplete');
+    // A reprint asked for during this sealing video must be approved and printed before the sample can be sealed.
+    const openReprints = (await c.query(`SELECT r.*, coalesce((SELECT array_agg(DISTINCT p.copy::text) FROM label_prints p
+        WHERE p.reprint_id = r.id AND p.status = 'sent'), '{}') AS printed
+      FROM reprint_requests r WHERE r.sub_id = $1 AND r.status IN ('pending','approved') ORDER BY r.seq_no`, [s.id])).rows;
+    for (const rp of openReprints) {
+      if (rp.status === 'pending') throw conflict(`Reprint #${rp.seq_no} is waiting for supervisor approval. Keep recording and print it once approved.`, 'reprint_pending');
+      if (!rp.copies.every((x) => rp.printed.includes(x))) throw conflict(`Print the approved reprint #${rp.seq_no} (label ${rp.copies.join(' + ')}) before sealing.`, 'reprint_not_printed');
+    }
     const checklist = {};
     for (const k of SEAL_CHECKS) { if (req.body.checklist?.[k] !== true) throw conflict('Complete the sealing checklist', 'incomplete'); checklist[k] = true; }
     let vg = null, d = null;
@@ -255,6 +263,10 @@ r.post('/subs/:id/seal', ah(async (req, res) => {
     await c.query(`UPDATE sub_transactions SET status='sealed', step=5, checklist=$2, sealed_at=$3, seal_hash=$4,
       video_gps_lat=$5, video_gps_lng=$6, video_gps_accuracy=$7, video_distance_m=$8 WHERE id=$1`,
     [s.id, checklist, sealedAt, hash, vg?.lat ?? null, vg?.lng ?? null, vg?.accuracy ?? null, d]);
+    for (const rp of openReprints) {
+      await c.query(`UPDATE reprint_requests SET status='printed', completed_at=now() WHERE id=$1`, [rp.id]);
+      await appendEvent(c, s.id, req.user.id, 'reprint_completed', `Reprint #${rp.seq_no} printed and applied during the sealing video`);
+    }
     await appendEvent(c, s.id, req.user.id, 'sealed', `SAMPLE SEALED · seal hash ${hash.slice(0, 16)}…${d != null ? ` · video ${Math.round(d)} m from point` : ''}`, { data: { sealHash: hash } });
   });
   res.json(await subDetail(await getSubRow('s.id', req.params.id, req.user)));
