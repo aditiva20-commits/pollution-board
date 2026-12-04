@@ -222,7 +222,7 @@ class _PhotosStepState extends State<PhotosStep> with WidgetsBindingObserver {
       final cams = await availableCameras();
       if (cams.isEmpty) throw Exception('No camera found on this device');
       final cam = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
-      final c = CameraController(cam, ResolutionPreset.veryHigh, enableAudio: false);
+      final c = CameraController(cam, ResolutionPreset.max, enableAudio: false);
       await c.initialize();
       if (!mounted) {
         await c.dispose();
@@ -315,7 +315,7 @@ class _PhotosStepState extends State<PhotosStep> with WidgetsBindingObserver {
     return SectionCard(
       title: 'Photos at the sample point',
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Text('Take at least ${AppConfig.minPhotos}: the site, and the sample before packing. Each photo is stamped with sample code, GPS and time, and fingerprinted (SHA-256).'),
+        Text('Take ${AppConfig.minPhotos} to ${AppConfig.maxPhotos} photos: the site, the sampling point and the sample before packing. Each is full resolution (up to 3 MB), stamped with sample code, GPS and time, and fingerprinted (SHA-256).'),
         const SizedBox(height: 12),
         ClipRRect(
           borderRadius: BorderRadius.circular(12),
@@ -331,7 +331,7 @@ class _PhotosStepState extends State<PhotosStep> with WidgetsBindingObserver {
         FilledButton.icon(
           onPressed: _busy || c == null || photos.length >= AppConfig.maxPhotos ? null : _snap,
           icon: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.photo_camera),
-          label: Text(photos.length >= AppConfig.maxPhotos ? 'Maximum photos taken' : 'Capture photo'),
+          label: Text(photos.length >= AppConfig.maxPhotos ? 'Maximum ${AppConfig.maxPhotos} photos taken' : 'Capture photo (${photos.length}/${AppConfig.maxPhotos})'),
         ),
         const SizedBox(height: 12),
         GridView.count(

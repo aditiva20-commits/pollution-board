@@ -21,7 +21,9 @@ services:
       - { key: STORAGE_DIR, value: /tmp/pb }
       - { key: JWT_SECRET, generateValue: true }
       - { key: SEED_DEMO_USERS, value: "true" }
-      - { key: MAX_UPLOAD_MB, value: "300" }
+      - { key: MAX_UPLOAD_MB, value: "600" }
+      # Sign-in codes are configured in the Render dashboard (not here, so a push never overrides them):
+      #   MSG91_AUTH_KEY + MSG91_OTP_TEMPLATE_ID (SMS), BREVO_API_KEY + OTP_EMAIL_FROM (email), OTP_TEST_MODE
 databases:
   - name: pollution-board-db
     plan: free

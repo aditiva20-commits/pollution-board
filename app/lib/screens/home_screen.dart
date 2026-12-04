@@ -34,6 +34,7 @@ class _HomeScreenState extends State<HomeScreen> {
   void initState() {
     super.initState();
     _load();
+    PendingUploads.I.startAutoSync();
     if (PendingUploads.I.count > 0) PendingUploads.I.flushAll();
   }
 
@@ -113,7 +114,14 @@ class _HomeScreenState extends State<HomeScreen> {
                       child: ListTile(
                         leading: const Icon(Icons.cloud_upload, color: Colors.orange),
                         title: Text('${PendingUploads.I.count} evidence item(s) waiting to upload', style: const TextStyle(color: Colors.black87)),
-                        subtitle: const Text('Saved on this device. Upload when you have network.', style: TextStyle(color: Colors.black54)),
+                        subtitle: Text(
+                          PendingUploads.I.currentName != null && PendingUploads.I.progress != null
+                              ? 'Uploading ${PendingUploads.I.currentName} – ${(PendingUploads.I.progress! * 100).round()}%'
+                              : PendingUploads.I.lastError != null
+                                  ? 'Paused: ${PendingUploads.I.lastError}. Retrying automatically.'
+                                  : 'Saved on this device. Uploads continue automatically when there is network.',
+                          style: const TextStyle(color: Colors.black54),
+                        ),
                         trailing: PendingUploads.I.busy
                             ? const CircularProgressIndicator()
                             : TextButton(

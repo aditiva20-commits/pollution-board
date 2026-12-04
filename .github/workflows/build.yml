@@ -104,7 +104,7 @@ jobs:
   # Publishes the Android APK and the Windows app as a GitHub Release with direct download links.
   release:
     needs: [android, windows]
-    if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+    if: github.ref == 'refs/heads/main'   # releases only from main; other branches just build and test
     runs-on: ubuntu-latest
     permissions:
       contents: write

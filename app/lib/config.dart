@@ -11,7 +11,8 @@ class AppConfig {
   static const showDemoAccounts = bool.fromEnvironment('SHOW_DEMO', defaultValue: true);
 
   static const minPhotos = 2;
-  static const maxPhotos = 6;
+  static const maxPhotos = 15;
+  static const photoMaxBytes = 3 * 1024 * 1024;
   static const gpsMaxAccuracyM = 100.0;
 
   static const sealChecklist = <String, String>{
@@ -26,11 +27,18 @@ class AppConfig {
     'newApplied': 'New label(s) applied on camera',
   };
 
+  /// Quick-fill for the demo users (region + registered mobile). Sign-in still needs the one-time code.
   static const demoAccounts = [
-    ('Ravi Kumar · Officer', 'LKO', 'ravi@demo.pb.gov.in', '9876500001'),
-    ('Priya Sharma · Officer', 'LKO', 'priya@demo.pb.gov.in', '9876500002'),
-    ('Anil Verma · Supervisor', 'LKO', 'anil@demo.pb.gov.in', '9876500009'),
-    ('Dr. Meena Rao · Lab', 'LKO', 'lab@demo.pb.gov.in', '9876500010'),
+    ('Ravi Kumar · Officer', 'LKO', '9876500001'),
+    ('Priya Sharma · Officer', 'LKO', '9876500002'),
+    ('Anil Verma · Supervisor', 'LKO', '9876500009'),
+    ('Dr. Meena Rao · Lab', 'LKO', '9876500010'),
   ];
-  static const demoPassword = 'Demo@1234';
+
+  static const labChecklist = <String, String>{
+    'packetShown': 'Packet shown from all sides on camera',
+    'labelH': 'Label H intact and readable',
+    'labelV': 'Label V intact and readable',
+    'sealChecked': 'Seal checked for tampering on camera',
+  };
 }

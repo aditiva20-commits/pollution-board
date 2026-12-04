@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
@@ -140,6 +142,78 @@ class Api {
     } on http.ClientException catch (e) {
       throw ApiException(0, 'offline', 'Upload interrupted: ${e.message}');
     }
+  }
+
+  /// Large files: resumable upload in 4 MB chunks. If the connection drops, calling this again with the same
+  /// file continues where it stopped (the server recognises the file by its SHA-256). Returns the stored media.
+  Future<Json> uploadResumable({
+    required String subId,
+    required String kind,
+    required String path,
+    required String sha256,
+    required String mime,
+    DateTime? capturedAt,
+    int? durationMs,
+    String source = 'in_app_camera',
+    String? reprintId,
+    Map<String, dynamic>? meta,
+    void Function(int sent, int total)? onProgress,
+  }) async {
+    final file = File(path);
+    final size = await file.length();
+    final init = Json.from(await post('/subs/$subId/uploads', {
+      'kind': kind,
+      'sizeBytes': size,
+      'sha256': sha256,
+      'mime': mime,
+      'fileName': path.split(Platform.pathSeparator).last,
+      if (capturedAt != null) 'capturedAt': capturedAt.toUtc().toIso8601String(),
+      if (durationMs != null) 'durationMs': durationMs,
+      'source': source,
+      if (reprintId != null) 'reprintId': reprintId,
+      if (meta != null) 'meta': meta,
+    }) as Map);
+    if (init['completed'] == true) return {'id': init['mediaId'], 'sha256': sha256};
+    final id = init['uploadId'] as String;
+    final chunk = (init['chunkBytes'] as num).toInt();
+    final total = (init['totalChunks'] as num).toInt();
+    final have = (init['received'] as List).map((e) => (e as num).toInt()).toSet();
+    var sent = have.length * chunk;
+    onProgress?.call(math.min(sent, size), size);
+    final raf = await file.open();
+    try {
+      for (var i = 0; i < total; i++) {
+        if (have.contains(i)) continue;
+        await raf.setPosition(i * chunk);
+        final Uint8List bytes = await raf.read(math.min(chunk, size - i * chunk));
+        for (var attempt = 0;; attempt++) {
+          try {
+            final res = await _client
+                .put(Uri.parse('$baseUrl/uploads/$id/chunks/$i'), headers: {...authHeader, 'Content-Type': 'application/octet-stream'}, body: bytes)
+                .timeout(const Duration(minutes: 3));
+            _decode(res);
+            break;
+          } on ApiException {
+            rethrow;
+          } catch (e) {
+            if (attempt >= 3) throw ApiException(0, 'offline', 'Upload paused – no connection. It will continue automatically.');
+            await Future<void>.delayed(Duration(seconds: 2 << attempt));
+          }
+        }
+        sent += bytes.length;
+        onProgress?.call(math.min(sent, size), size);
+      }
+    } finally {
+      await raf.close();
+    }
+    return Json.from(await post('/uploads/$id/complete') as Map);
+  }
+
+  /// Ends a session on the server. Never triggers onUnauthorized (used while signing out).
+  Future<void> revoke(String token) async {
+    try {
+      await _client.post(Uri.parse('$baseUrl/auth/logout'), headers: {'Authorization': 'Bearer $token'}).timeout(const Duration(seconds: 10));
+    } catch (_) {}
   }
 
   /// Download a media file to a local path (used on Windows to open videos externally).

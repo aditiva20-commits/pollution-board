@@ -29,10 +29,11 @@ class Evidence {
   }
 
   /// Stamps a photo and saves it as JPEG. Returns the new file path.
-  static Future<String> stampPhoto(Uint8List bytes, List<String> lines, String name) async {
+  static Future<String> stampPhoto(Uint8List bytes, List<String> lines, String name, {int maxBytes = 3 * 1024 * 1024}) async {
     final codec = await ui.instantiateImageCodec(bytes);
     final src = (await codec.getNextFrame()).image;
-    final double scale = (1600 / (src.width > src.height ? src.width : src.height)).clamp(0.1, 1.0).toDouble();
+    // Full camera resolution up to 12 MP (4032 px); the JPEG is then kept under the 3 MB limit.
+    final double scale = (4032 / (src.width > src.height ? src.width : src.height)).clamp(0.1, 1.0).toDouble();
     final w = (src.width * scale).round(), h = (src.height * scale).round();
     final rec = ui.PictureRecorder();
     final c = Canvas(rec);
@@ -52,7 +53,7 @@ class Evidence {
     }
     final out = await rec.endRecording().toImage(w, h);
     final raw = (await out.toByteData(format: ui.ImageByteFormat.rawRgba))!;
-    final jpg = await compute(_encodeJpg, _Raw(w, h, raw.buffer.asUint8List()));
+    final jpg = await compute(_encodeJpg, _Raw(w, h, raw.buffer.asUint8List(), maxBytes));
     final path = '${(await dir()).path}/$name';
     await File(path).writeAsBytes(jpg, flush: true);
     return path;
@@ -60,12 +61,21 @@ class Evidence {
 }
 
 class _Raw {
-  final int w, h;
+  final int w, h, maxBytes;
   final Uint8List rgba;
-  _Raw(this.w, this.h, this.rgba);
+  _Raw(this.w, this.h, this.rgba, this.maxBytes);
 }
 
+/// Best quality that fits: lowers JPEG quality first, and only shrinks the image if quality 60 is still too big.
 Uint8List _encodeJpg(_Raw r) {
-  final im = img.Image.fromBytes(width: r.w, height: r.h, bytes: r.rgba.buffer, numChannels: 4, order: img.ChannelOrder.rgba);
-  return img.encodeJpg(im, quality: 85);
+  var im = img.Image.fromBytes(width: r.w, height: r.h, bytes: r.rgba.buffer, numChannels: 4, order: img.ChannelOrder.rgba);
+  final limit = (r.maxBytes * 0.97).floor(); // margin under the server's limit
+  while (true) {
+    for (final q in const [92, 85, 78, 70, 60]) {
+      final out = img.encodeJpg(im, quality: q);
+      if (out.length <= limit) return out;
+    }
+    if (im.width < 800) return img.encodeJpg(im, quality: 50);
+    im = img.copyResize(im, width: (im.width * 0.85).round(), interpolation: img.Interpolation.average);
+  }
 }

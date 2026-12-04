@@ -97,7 +97,7 @@ export async function subDetail(s) {
      FROM reprint_requests r JOIN users a ON a.id=r.requested_by LEFT JOIN users d ON d.id=r.decided_by
      WHERE r.sub_id=$1 ORDER BY r.seq_no`, [s.id])).rows;
   const events = (await query(
-    `SELECT e.at, e.type, e.message, e.video_offset_ms, u.name AS actor FROM custody_events e
+    `SELECT e.at, e.type, e.message, e.video_offset_ms, e.data->>'video' AS video, u.name AS actor FROM custody_events e
      LEFT JOIN users u ON u.id=e.actor_id WHERE e.sub_id=$1 ORDER BY e.id`, [s.id])).rows;
   const lab = (await query(
     `SELECT l.*, u.name AS by_name FROM lab_receipts l JOIN users u ON u.id=l.received_by WHERE l.sub_id=$1`, [s.id])).rows[0];
@@ -117,7 +117,7 @@ export async function subDetail(s) {
       requestedBy: { id: r.requested_by, name: r.by_name, empCode: r.by_code }, requestedAt: iso(r.requested_at),
       decidedBy: r.decided_name || null, decidedAt: iso(r.decided_at), remark: r.decision_remark, completedAt: iso(r.completed_at),
       printedCopies: ev.prints.filter((p) => p.reprint_id === r.id && p.status === 'sent').map((p) => p.copy) })),
-    events: events.map((e) => ({ at: iso(e.at), type: e.type, message: e.message, actor: e.actor, videoOffsetMs: e.video_offset_ms })),
+    events: events.map((e) => ({ at: iso(e.at), type: e.type, message: e.message, actor: e.actor, videoOffsetMs: e.video_offset_ms, video: e.video || (e.video_offset_ms != null ? 'collection' : null) })),
     labReceipt: lab ? { by: lab.by_name, at: iso(lab.received_at), condition: lab.seal_condition, remark: lab.remark, integrityOk: lab.integrity_ok } : null,
     flags: [...flags(s, ev), ...(() => { const n = events.filter((e) => e.type === 'device_app_background').length; return n ? [`App left the foreground ${n}× during recording`] : []; })()],
   };
@@ -130,6 +130,11 @@ export function flags(s, ev) {
     f.push(`Video recorded ${Math.round(s.video_distance_m)} m from the sample point`);
   if (ev.photos.some((p) => p.source && p.source !== 'in_app_camera')) f.push('Some photos were not taken with the in-app camera');
   if (ev.videos.length > 1) f.push(`Recording was interrupted: video has ${ev.videos.length} segments`);
+  const names = { video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab video' };
+  for (const m of ev.media) {
+    const iss = m.meta?.videoIssues;
+    if (Array.isArray(iss) && iss.length) f.push(`${names[m.kind] || 'Video'}: ${iss.join('; ')}`);
+  }
   const failed = ev.prints.filter((p) => p.status === 'failed').length;
   if (failed) f.push(`${failed} label print attempt(s) reported as failed`);
   return f;

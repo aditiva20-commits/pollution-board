@@ -7,7 +7,8 @@ import { config } from '../config.js';
 import { ah, bad, forbidden, conflict, notFound, str, num, sha256, sha256File, distanceM } from '../util.js';
 import { requireRole } from '../auth.js';
 import { appendEvent, getSubRow, subDetail, evidence, sealPayload } from '../custody.js';
-import { store, tmpDir } from '../storage.js';
+import { tmpDir } from '../storage.js';
+import { acceptFile } from '../media.js';
 
 const r = Router();
 const upload = multer({ dest: tmpDir(), limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 } });
@@ -86,58 +87,13 @@ r.put('/subs/:id/location', ah(async (req, res) => {
   res.json(await subDetail(await getSubRow('s.id', req.params.id, req.user)));
 }));
 
-/** Upload photo / video / reprint video. Server re-hashes and must match the hash the device computed. */
+/** Upload one evidence file in a single request (photos, short videos). Large videos use /uploads (resumable). */
 r.post('/subs/:id/media', upload.single('file'), ah(async (req, res) => {
   const f = req.file;
-  try {
-    if (!f) throw bad('No file uploaded');
-    const kind = String(req.body.kind || '');
-    if (!['photo', 'video', 'reprint_video'].includes(kind)) throw bad('kind must be photo, video or reprint_video');
-    const hash = await sha256File(f.path);
-    const claimed = String(req.body.sha256 || '').toLowerCase();
-    if (!/^[0-9a-f]{64}$/.test(claimed)) throw bad('sha256 of the file is required');
-    if (claimed !== hash) throw conflict('File fingerprint does not match the one computed on the device – upload was altered or corrupted', 'hash_mismatch');
-    const mime = f.mimetype || 'application/octet-stream';
-    if (kind === 'photo' && !mime.startsWith('image/')) throw bad('Photo must be an image');
-    if (kind !== 'photo' && !mime.startsWith('video/') && mime !== 'application/octet-stream') throw bad('Video must be a video file');
-
-    const result = await tx(async (c) => {
-      const s = await lockSub(c, req.params.id, req.user);
-      let reprintId = null;
-      if (kind === 'reprint_video') {
-        reprintId = String(req.body.reprintId || '');
-        const rp = (await c.query('SELECT * FROM reprint_requests WHERE id=$1 AND sub_id=$2', [reprintId, s.id])).rows[0];
-        if (!rp || rp.status !== 'approved') throw conflict('Reprint is not approved', 'bad_state');
-        if (rp.requested_by !== req.user.id && s.officer_id !== req.user.id) throw forbidden();
-      } else {
-        mustOwn(s, req.user);
-        if (s.gps_lat == null) throw conflict('Capture GPS first', 'bad_state');
-        if (kind === 'photo') {
-          const n = (await c.query(`SELECT count(*)::int n FROM media WHERE sub_id=$1 AND kind='photo' AND deleted_at IS NULL`, [s.id])).rows[0].n;
-          if (n >= config.maxPhotos) throw conflict(`Maximum ${config.maxPhotos} photos`, 'too_many');
-        } else {
-          const n = (await c.query(`SELECT count(*)::int n FROM media WHERE sub_id=$1 AND kind='video' AND deleted_at IS NULL`, [s.id])).rows[0].n;
-          if (n >= 20) throw conflict('Too many video segments', 'too_many');
-        }
-      }
-      const ext = path.extname(f.originalname || '').slice(0, 8).toLowerCase() || (kind === 'photo' ? '.jpg' : '.mp4');
-      const key = await store(f.path, s.id, ext);
-      let meta = {};
-      try { meta = req.body.meta ? JSON.parse(req.body.meta) : {}; } catch { meta = {}; }
-      const capturedAt = req.body.capturedAt ? new Date(req.body.capturedAt) : null;
-      const m = (await c.query(`INSERT INTO media (sub_id, reprint_id, kind, sha256, size_bytes, mime, storage_key, captured_at, duration_ms, source, meta, uploaded_by)
-        VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12) RETURNING id`,
-      [s.id, reprintId, kind, hash, f.size, mime, key, capturedAt && !isNaN(capturedAt) ? capturedAt : null,
-        req.body.durationMs ? Math.round(Number(req.body.durationMs)) : null, String(req.body.source || 'in_app_camera').slice(0, 40), meta, req.user.id])).rows[0];
-      if (kind === 'photo') await c.query('UPDATE sub_transactions SET step=GREATEST(step,3) WHERE id=$1', [s.id]);
-      await appendEvent(c, s.id, req.user.id, `${kind}_uploaded`, `${kind.replace('_', ' ')} stored (sha256 ${hash.slice(0, 16)}…, ${(f.size / 1048576).toFixed(2)} MB)`, { data: { mediaId: m.id, sha256: hash } });
-      return m.id;
-    });
-    res.status(201).json({ id: result, sha256: hash });
-  } catch (e) {
-    if (f) await fs.unlink(f.path).catch(() => {});
-    throw e;
-  }
+  if (!f) throw bad('No file uploaded');
+  const out = await acceptFile({ user: req.user, subId: req.params.id, kind: String(req.body.kind || ''), tmpPath: f.path,
+    mime: f.mimetype, originalName: f.originalname, fields: req.body });
+  res.status(201).json(out);
 }));
 
 r.delete('/subs/:id/media/:mid', ah(async (req, res) => {
@@ -158,7 +114,9 @@ r.post('/subs/:id/events', ah(async (req, res) => {
   await tx(async (c) => {
     const s = await lockSub(c, req.params.id, req.user);
     const reprinter = (await c.query(`SELECT 1 FROM reprint_requests WHERE sub_id=$1 AND requested_by=$2 AND status='approved'`, [s.id, req.user.id])).rowCount;
-    if (s.officer_id !== req.user.id && !reprinter) throw forbidden();
+    const labReceiving = ['lab', 'admin'].includes(req.user.role) && s.status === 'sealed'
+      && !(await c.query('SELECT 1 FROM lab_receipts WHERE sub_id=$1', [s.id])).rowCount;
+    if (s.officer_id !== req.user.id && !reprinter && !labReceiving) throw forbidden();
     for (const e of list) {
       const type = str(e.type, { min: 1, max: 40, name: 'type' }).toLowerCase().replace(/[^a-z0-9_]/g, '_');
       await appendEvent(c, s.id, req.user.id, `device_${type}`, str(e.message, { min: 1, max: 500, name: 'message' }),
@@ -201,7 +159,7 @@ r.post('/subs/:id/prints', ah(async (req, res) => {
       throw e;
     }
     await appendEvent(c, s.id, req.user.id, 'label_printed', `${rp ? `Reprint #${rp.seq_no} ` : ''}Label ${copy} issued${req.body.printer ? ' to ' + req.body.printer : ''}`,
-      { videoOffsetMs: Number(req.body.videoOffsetMs), data: { printId: row.id, copy, reprintNo: rp?.seq_no ?? 0 } });
+      { videoOffsetMs: Number(req.body.videoOffsetMs), data: { printId: row.id, copy, reprintNo: rp?.seq_no ?? 0, video: rp && s.status === 'sealed' ? 'reprint' : 'collection' } });
     return {
       printId: row.id,
       label: {

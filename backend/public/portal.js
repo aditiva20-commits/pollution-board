@@ -80,33 +80,65 @@ function barcodeSvg(text) {
 }
 
 // ---------------- auth ----------------
-function logout() { S.token = null; S.user = null; try { sessionStorage.removeItem('pb.token'); } catch { /* ignore */ } location.hash = ''; render(); }
+function logout() {
+  if (S.token) fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${S.token}` } }).catch(() => {});
+  S.token = null; S.user = null; try { sessionStorage.removeItem('pb.token'); } catch { /* ignore */ } location.hash = ''; render(); }
 
 async function loginView() {
-  let regions = [];
-  try { regions = await api('/regions'); } catch (e) { toast(e.message); }
+  let regions = [], ch = {};
+  try { regions = await api('/regions'); ch = await api('/auth/otp/channels'); } catch (e) { toast(e.message); }
   let lastRegion = '';
   try { lastRegion = localStorage.getItem('pb.region') || ''; } catch { /* ignore */ }
   $('#root').innerHTML = `<div class="login"><div class="card">
     <div class="logo"><img src="logo.png" alt=""><div><h1>Pollution Board</h1><div class="muted">Sample custody portal</div></div></div>
     <form id="lf" novalidate>
       <label class="f">Regional area<select name="regionCode" required>${regions.map((r) => `<option value="${esc(r.code)}" ${r.code === lastRegion ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>
-      <label class="f">Official email<input name="email" type="email" autocomplete="username" required></label>
-      <label class="f">Mobile number<input name="mobile" inputmode="numeric" maxlength="10" autocomplete="tel" required></label>
-      <label class="f">Password<input name="password" type="password" autocomplete="current-password" required></label>
-      <button class="btn pri">Sign in</button><p class="err" id="lerr"></p>
-    </form></div></div>`;
-  $('#lf').onsubmit = async (e) => {
-    e.preventDefault();
-    const b = e.target.querySelector('button'); b.disabled = true; $('#lerr').textContent = '';
+      <label class="f">Registered mobile number<input name="mobile" inputmode="numeric" maxlength="10" autocomplete="tel" placeholder="10 digits" required></label>
+      <button class="btn pri" id="send">Send sign-in code</button>
+      ${ch.sms && ch.email ? '<button type="button" class="btn" id="sendmail">Send the code to my email instead</button>' : ''}
+    </form>
+    <form id="vf" novalidate hidden>
+      <p id="sentto" class="muted" style="margin:0"></p>
+      <p id="testcode" class="note" hidden></p>
+      <label class="f">6-digit code<input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required style="font-size:24px;letter-spacing:8px;text-align:center"></label>
+      <button class="btn pri">Sign in</button>
+      <div style="display:flex;justify-content:space-between"><button type="button" class="btn" id="back">Change number</button><button type="button" class="btn" id="resend" disabled>Resend</button></div>
+    </form>
+    <p class="err" id="lerr"></p></div></div>`;
+  let reqId = null, timer = null;
+  const send = async (byEmail) => {
+    const f = Object.fromEntries(new FormData($('#lf')));
+    $('#lerr').textContent = '';
+    if (!/^\d{10}$/.test(f.mobile)) { $('#lerr').textContent = 'Enter your 10-digit registered mobile number'; return; }
     try {
-      const r = await api('/auth/login', { method: 'POST', body: Object.fromEntries(new FormData(e.target)) });
+      const r = await api('/auth/otp/request', { method: 'POST', body: { ...f, ...(byEmail ? { channel: 'email' } : {}) } });
+      reqId = r.requestId;
+      try { localStorage.setItem('pb.region', f.regionCode); } catch { /* ignore */ }
+      $('#lf').hidden = true; $('#vf').hidden = false;
+      $('#sentto').textContent = r.channel === 'test' ? 'Test mode – SMS and email are not set up on the server yet.' : `Code sent to ${r.sentTo}${r.channel === 'email' ? ' (email)' : ''}.`;
+      $('#testcode').hidden = !r.testCode;
+      if (r.testCode) $('#testcode').textContent = `Your code is ${r.testCode}. Test mode lets anyone who knows your mobile number sign in – set up SMS or email before real use.`;
+      $('#vf [name=code]').value = ''; $('#vf [name=code]').focus();
+      let left = 30; $('#resend').disabled = true; clearInterval(timer);
+      timer = setInterval(() => { left--; $('#resend').textContent = left > 0 ? `Resend in ${left} s` : 'Resend'; if (left <= 0) { $('#resend').disabled = false; clearInterval(timer); } }, 1000);
+    } catch (err) { $('#lerr').textContent = err.message; }
+  };
+  $('#lf').onsubmit = (e) => { e.preventDefault(); send(false); };
+  if ($('#sendmail')) $('#sendmail').onclick = () => send(true);
+  $('#back').onclick = () => { $('#vf').hidden = true; $('#lf').hidden = false; $('#lerr').textContent = ''; };
+  $('#resend').onclick = () => send(false);
+  $('#vf').onsubmit = async (e) => {
+    e.preventDefault();
+    const b = e.target.querySelector('button.pri'); b.disabled = true; $('#lerr').textContent = '';
+    try {
+      const r = await api('/auth/otp/verify', { method: 'POST', body: { requestId: reqId, code: new FormData(e.target).get('code'), client: 'portal' } });
+      clearInterval(timer);
       S.token = r.token; S.user = r.user;
-      try { localStorage.setItem('pb.region', r.user.regionCode); } catch { /* ignore */ }
       try { sessionStorage.setItem('pb.token', r.token); } catch { /* ignore */ }
       render();
     } catch (err) { $('#lerr').textContent = err.message; } finally { b.disabled = false; }
   };
+  $('#vf [name=code]').oninput = (e) => { if (e.target.value.replace(/\D/g, '').length === 6) $('#vf').requestSubmit(); };
 }
 
 // ---------------- shell ----------------
@@ -319,7 +351,11 @@ async function sampleView(code) {
   const s = await api('/samples/' + encodeURIComponent(code));
   const st = STATUS[s.status];
   const photos = s.media.filter((m) => m.kind === 'photo');
-  const videos = s.media.filter((m) => m.kind === 'video' || m.kind === 'reprint_video');
+  const videos = s.media.filter((m) => m.kind === 'video');
+  const labVideos = s.media.filter((m) => m.kind === 'lab_video');
+  const reprintVideos = s.media.filter((m) => m.kind === 'reprint_video');
+  const sides = [['At collection', 'collection', videos], ['At the lab', 'lab', labVideos], ['Reprint', 'reprint', reprintVideos]]
+    .filter(([, , l]) => l.length).map(([title, tag, list]) => ({ title, tag, list, part: 0, el: null }));
   const lab = S.user.role === 'lab' || S.user.role === 'admin';
   $('#main').innerHTML = `
     <div class="head"><div><a href="#samples">← Samples</a><h1 style="margin-top:6px">${esc(s.sampleCode)}</h1>
@@ -347,13 +383,17 @@ async function sampleView(code) {
         <h2>Integrity check</h2><p class="sub">Re-computes every file fingerprint, the seal and the custody chain on the server</p>
         <div id="integ"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="verify">Run integrity check</button>
-          ${lab && s.status === 'sealed' && !s.labReceipt ? '<button class="btn" id="rcv-ok">Received · seal intact</button><button class="btn danger" id="rcv-bad">Received · seal damaged</button>' : ''}</div>
-        <h2 style="margin-top:20px">Video</h2>
-        ${videos.length ? `<p class="sub">${videos.map((v, i) => `<button class="btn" data-v="${i}" style="margin:0 6px 6px 0">${v.kind === 'video' ? 'Sealing' : 'Reprint'} ${i + 1} · ${Math.round((v.durationMs || 0) / 1000)} s</button>`).join('')}</p><div id="vbox"><p class="muted">Choose a video to load it.</p></div>` : '<p class="muted">No video uploaded.</p>'}
-        <h3 style="margin:14px 0 6px">Custody timeline</h3>
-        <ol class="log timeline">${s.events.filter((e) => e.videoOffsetMs != null).map((e) => `<li><button data-t="${e.videoOffsetMs}">${new Date(e.videoOffsetMs).toISOString().slice(14, 19)}</button> ${esc(e.message)}</li>`).join('') || '<li class="muted">No video events.</li>'}</ol>
+</div>${lab && s.status === 'sealed' && !s.labReceipt ? '<p class="note" style="margin-top:10px">To receive this sample, open it in the app and tap <b>Receive at lab – record video</b>. The receipt is saved with the lab video.</p>' : ''}
       </section>
     </div>
+    <section class="card" style="margin-top:16px"><h2>Videos</h2>
+      <p class="sub">${labVideos.length ? 'Collection and lab videos play together – compare the seal and both labels' : 'Sealing video with its custody timeline'}</p>
+      ${sides.length ? `<div class="vgrid">${sides.map((sd, k) => `<div><h3>${sd.title}</h3>
+        ${sd.list.length > 1 ? `<select data-part="${k}">${sd.list.map((v, i) => `<option value="${i}">Part ${i + 1} · ${Math.round((v.durationMs || 0) / 1000)} s</option>`).join('')}</select>` : ''}
+        <div class="vbox" id="vbox${k}"><button class="btn" data-load="${k}">Load video</button></div>
+        <p class="hash" id="vspec${k}"></p>
+        <ol class="log timeline">${s.events.filter((e) => e.videoOffsetMs != null && (e.video || 'collection') === sd.tag).sort((x, y) => x.videoOffsetMs - y.videoOffsetMs).map((e) => `<li><button data-k="${k}" data-t="${e.videoOffsetMs}">${new Date(e.videoOffsetMs).toISOString().slice(14, 19)}</button> ${esc(e.message)}</li>`).join('') || '<li class="muted">No events.</li>'}</ol></div>`).join('')}</div>
+      ${sides.length > 1 ? '<div class="vsync"><button class="btn pri" id="vplay">▶ Play both</button><input type="range" id="vseek" min="0" max="1000" value="0" aria-label="Position in both videos"><span id="vtime" class="muted">0:00</span></div>' : ''}` : '<p class="muted">No video uploaded.</p>'}
     <section class="card" style="margin-top:16px"><h2>Photos (${photos.length})</h2><div class="photos" id="photos">${photos.map((p) => `<img alt="Sample photo" data-m="${p.id}">`).join('') || '<p class="muted">None.</p>'}</div></section>
     <div class="grid2" style="margin-top:16px">
       <section class="card"><h2>Labels & reprints</h2>
@@ -366,20 +406,45 @@ async function sampleView(code) {
     try { img.src = await blobUrl(img.dataset.m); img.onclick = () => modal(`<div class="lightbox"><img src="${img.src}" alt="Sample photo"></div>`); }
     catch { img.alt = 'Not available'; }
   });
-  // videos
-  let player = null;
-  document.querySelectorAll('[data-v]').forEach((b) => (b.onclick = async () => {
-    const v = videos[+b.dataset.v];
-    $('#vbox').innerHTML = '<p class="muted">Loading video…</p>';
+  // videos – loaded on demand (they can be large); with two videos the controls drive both together
+  const load = async (k) => {
+    const sd = sides[k]; const v = sd.list[sd.part];
+    $(`#vbox${k}`).innerHTML = '<p class="muted">Loading video…</p>';
     try {
       const url = await blobUrl(v.id);
-      $('#vbox').innerHTML = `<video controls playsinline src="${url}"></video><p class="hash">SHA-256 ${esc(v.sha256)}</p>`;
-      player = $('#vbox video'); player.dataset.offset = v.meta?.offsetMs || 0;
-    } catch (e) { $('#vbox').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
-  }));
-  document.querySelectorAll('[data-t]').forEach((b) => (b.onclick = () => {
-    if (!player) return toast('Load the sealing video first');
-    player.currentTime = Math.max(0, (Number(b.dataset.t) - Number(player.dataset.offset || 0)) / 1000); player.play();
+      $(`#vbox${k}`).innerHTML = `<video controls playsinline preload="auto" src="${url}"></video>`;
+      sd.el = $(`#vbox${k} video`);
+      const p = v.meta?.video;
+      $(`#vspec${k}`).textContent = `${p ? `${p.codec} ${p.width}×${p.height} ${p.fps ?? '?'} fps ${p.videoKbps ?? '?'} kbit/s · ` : ''}SHA-256 ${v.sha256}`;
+      sd.el.ontimeupdate = syncUi;
+    } catch (e) { $(`#vbox${k}`).innerHTML = `<p class="err">${esc(e.message)}</p>`; }
+  };
+  const ready = () => sides.map((x) => x.el).filter(Boolean);
+  const longest = () => Math.max(0, ...ready().map((el) => el.duration || 0));
+  function syncUi() {
+    if (!$('#vseek')) return;
+    const t = Math.max(0, ...ready().map((el) => el.currentTime));
+    const L = longest();
+    $('#vseek').value = L ? Math.round((t / L) * 1000) : 0;
+    $('#vtime').textContent = `${new Date(t * 1000).toISOString().slice(14, 19)} / ${new Date(L * 1000).toISOString().slice(14, 19)}`;
+    $('#vplay').textContent = ready().some((el) => !el.paused) ? '❚❚ Pause both' : '▶ Play both';
+  }
+  document.querySelectorAll('[data-load]').forEach((b) => (b.onclick = () => load(+b.dataset.load)));
+  document.querySelectorAll('[data-part]').forEach((sel) => (sel.onchange = () => { sides[+sel.dataset.part].part = +sel.value; load(+sel.dataset.part); }));
+  if ($('#vplay')) {
+    $('#vplay').onclick = async () => {
+      for (let k = 0; k < Math.min(2, sides.length); k++) if (!sides[k].el) await load(k);
+      const els = ready();
+      if (els.some((el) => !el.paused)) els.forEach((el) => el.pause()); else els.forEach((el) => el.play());
+      syncUi();
+    };
+    $('#vseek').oninput = (e) => { const t = (e.target.value / 1000) * longest(); ready().forEach((el) => { el.currentTime = Math.min(t, el.duration || t); }); syncUi(); };
+  }
+  document.querySelectorAll('[data-t]').forEach((b) => (b.onclick = async () => {
+    const sd = sides[+b.dataset.k];
+    if (!sd.el) await load(+b.dataset.k);
+    const off = Number(sd.list[sd.part].meta?.offsetMs || 0);
+    sd.el.currentTime = Math.max(0, (Number(b.dataset.t) - off) / 1000); sd.el.play();
   }));
   $('#verify').onclick = async () => {
     $('#integ').innerHTML = '<p class="muted">Checking…</p>';
@@ -388,9 +453,6 @@ async function sampleView(code) {
       $('#integ').innerHTML = `<ul class="log" style="list-style:none;padding:0">${r.items.map((i) => `<li>${i.ok ? '✔' : '✖'} ${esc(i.label)}${i.note ? ` <span class="flag">${esc(i.note)}</span>` : ''}</li>`).join('')}</ul><p class="note ${r.ok ? 'ok' : 'bad'}">${r.ok ? 'Everything matches the field seal.' : 'EVIDENCE DOES NOT MATCH THE SEAL'}</p>`;
     } catch (e) { $('#integ').innerHTML = `<p class="err">${esc(e.message)}</p>`; }
   };
-  const receive = (condition) => modal(`<h2>${condition === 'intact' ? 'Seal intact' : 'Seal damaged'}</h2><label class="f">Remark<textarea name="remark" rows="3" placeholder="Condition of packet and labels H and V"></textarea></label>`,
-    async (f) => { await api(`/samples/${encodeURIComponent(code)}/receipt`, { method: 'POST', body: { condition, remark: f.remark } }); toast('Receipt recorded'); sampleView(code); });
-  if ($('#rcv-ok')) { $('#rcv-ok').onclick = () => receive('intact'); $('#rcv-bad').onclick = () => receive('damaged'); }
 }
 
 // ---------------- approvals ----------------
@@ -423,12 +485,12 @@ async function approvals() {
 async function users() {
   const list = await api('/users');
   const regionName = (c) => S.opts.regions.find((r) => r.code === c)?.name || c;
-  $('#main').innerHTML = `<div class="head"><div><h1>${list.filter((u) => u.active).length} active users</h1><p class="muted">Create an account for each officer. Users sign in with region, email, mobile and password.</p></div>
+  $('#main').innerHTML = `<div class="head"><div><h1>${list.filter((u) => u.active).length} active users</h1><p class="muted">Create an account for each officer. Users sign in with their region and mobile number and a one-time code – there are no passwords.</p></div>
     <button class="btn pri" id="add">Add user</button></div>
     <div class="tablewrap"><table class="stack"><thead><tr><th>Name</th><th>Employee code</th><th>Role</th><th>Region</th><th>Email</th><th>Mobile</th><th>Status</th><th></th></tr></thead><tbody>
     ${list.map((u) => `<tr><td data-l="Name"><b>${esc(u.name)}</b></td><td data-l="Code">${esc(u.empCode)}</td><td data-l="Role">${esc(ROLE[u.role])}</td><td data-l="Region">${esc(regionName(u.regionCode))}</td>
       <td data-l="Email">${esc(u.email)}</td><td data-l="Mobile">${esc(u.mobile)}</td><td data-l="Status">${u.active ? '✔ Active' : '<span class="muted">Disabled</span>'}</td>
-      <td class="nowrap"><button class="btn" data-pw="${u.id}">Reset password</button> ${u.id !== S.user.id ? `<button class="btn" data-act="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'Disable' : 'Enable'}</button>` : ''}</td></tr>`).join('')}
+      <td class="nowrap"><button class="btn" data-so="${u.id}" ${u.activeSessions ? '' : 'disabled'}>Sign out everywhere${u.activeSessions ? ` (${u.activeSessions})` : ''}</button> ${u.id !== S.user.id ? `<button class="btn" data-act="${u.id}" data-on="${u.active ? 0 : 1}">${u.active ? 'Disable' : 'Enable'}</button>` : ''}</td></tr>`).join('')}
     </tbody></table></div>`;
   const regionOpts = S.opts.regions.map((r) => `<option value="${esc(r.code)}">${esc(r.name)}</option>`).join('');
   $('#add').onclick = () => modal(`<h2>Add user</h2>
@@ -437,11 +499,11 @@ async function users() {
     <label class="f">Role<select name="role"><option value="officer">Field officer</option><option value="supervisor">Supervisor</option><option value="lab">Lab receiving</option><option value="admin">Administrator</option></select></label>
     <label class="f">Regional area<select name="regionCode">${regionOpts}</select></label>
     <label class="f">Official email<input name="email" type="email" required></label>
-    <label class="f">Mobile (10 digits)<input name="mobile" inputmode="numeric" maxlength="10" required></label>
-    <label class="f">Temporary password (min 8)<input name="password" type="text" required minlength="8"></label>`,
+    <label class="f">Mobile (10 digits) – used to sign in with a one-time code<input name="mobile" inputmode="numeric" maxlength="10" required></label>`,
   async (f) => { await api('/users', { method: 'POST', body: f }); toast(`${f.name} can now sign in`); users(); });
-  document.querySelectorAll('[data-pw]').forEach((b) => (b.onclick = () => modal('<h2>Reset password</h2><label class="f">New password (min 8)<input name="password" type="text" minlength="8" required></label>',
-    async (f) => { await api(`/users/${b.dataset.pw}`, { method: 'PATCH', body: { password: f.password } }); toast('Password changed'); })));
+  document.querySelectorAll('[data-so]').forEach((b) => (b.onclick = async () => {
+    try { const r = await api(`/users/${b.dataset.so}/revoke-sessions`, { method: 'POST' }); toast(`Signed out of ${r.revoked} device(s)`); users(); } catch (e) { toast(e.message); }
+  }));
   document.querySelectorAll('[data-act]').forEach((b) => (b.onclick = async () => {
     try { await api(`/users/${b.dataset.act}`, { method: 'PATCH', body: { active: b.dataset.on === '1' } }); users(); } catch (e) { toast(e.message); }
   }));

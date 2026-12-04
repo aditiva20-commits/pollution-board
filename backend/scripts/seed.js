@@ -1,5 +1,4 @@
 // Seeds regions, the sample-test catalogue and demo users. Safe to run repeatedly.
-import bcrypt from 'bcryptjs';
 import { pool } from '../src/db.js';
 
 const regions = [
@@ -65,10 +64,9 @@ for (const [i, [code, short, name, desc, fields]] of tests.entries())
     ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name, description=EXCLUDED.description, fields=EXCLUDED.fields, sort=EXCLUDED.sort`,
   [code, short, name, desc, JSON.stringify(fields), i]);
 if (process.env.SEED_DEMO_USERS !== 'false') {
-  const hash = await bcrypt.hash(process.env.DEMO_PASSWORD || 'Demo@1234', 10);
   for (const [emp, name, email, mobile, region, role] of users)
-    await pool.query(`INSERT INTO users (emp_code,name,email,mobile,password_hash,region_code,role) VALUES ($1,$2,$3,$4,$5,$6,$7)
-      ON CONFLICT (emp_code) DO NOTHING`, [emp, name, email, mobile, hash, region, role]);
+    await pool.query(`INSERT INTO users (emp_code,name,email,mobile,password_hash,region_code,role) VALUES ($1,$2,$3,$4,NULL,$5,$6)
+      ON CONFLICT (emp_code) DO NOTHING`, [emp, name, email, mobile, region, role]);
 }
 console.log(`Seeded ${regions.length} regions, ${tests.length} test types${process.env.SEED_DEMO_USERS !== 'false' ? `, ${users.length} demo users` : ''}`);
 await pool.end();

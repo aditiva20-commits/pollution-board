@@ -14,7 +14,7 @@ export const config = {
   storageDir: process.env.STORAGE_DIR || './storage',
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB || 600),
   minPhotos: Number(process.env.MIN_PHOTOS || 2),
-  maxPhotos: Number(process.env.MAX_PHOTOS || 6),
+  maxPhotos: Number(process.env.MAX_PHOTOS || 15),
   gpsMaxAccuracyM: Number(process.env.GPS_MAX_ACCURACY_M || 100),
   locationMismatchM: Number(process.env.LOCATION_MISMATCH_M || 150),
   printFailWindowMin: Number(process.env.PRINT_FAIL_WINDOW_MIN || 5),

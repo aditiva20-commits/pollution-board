@@ -20,7 +20,7 @@ async function integrity(s) {
     let ok = false, note = null;
     try { ok = (await hashStored(m.storage_key)) === m.sha256; if (!ok) note = 'file content changed'; }
     catch { note = 'file missing'; }
-    items.push({ label: m.kind === 'photo' ? 'Photo' : m.kind === 'video' ? 'Sealing video' : 'Reprint video', mediaId: m.id, ok, note });
+    items.push({ label: { photo: 'Photo', video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab receiving video' }[m.kind] || m.kind, mediaId: m.id, ok, note });
   }
   let sealOk = null;
   if (s.status === 'sealed') sealOk = sha256(sealPayload(s, ev.photos, ev.videos, ev.originalPrints)) === s.seal_hash;
@@ -43,6 +43,10 @@ r.post('/samples/:code/receipt', requireRole('lab', 'admin'), ah(async (req, res
   const condition = String(req.body.condition || '');
   if (!['intact', 'damaged'].includes(condition)) throw bad('condition must be intact or damaged');
   const remark = str(req.body.remark, { min: condition === 'damaged' ? 5 : 0, max: 1000, name: 'Remark' });
+  if (process.env.REQUIRE_LAB_VIDEO !== 'false') {
+    const v = (await query(`SELECT 1 FROM media WHERE sub_id=$1 AND kind='lab_video' AND deleted_at IS NULL`, [s.id])).rowCount;
+    if (!v) throw conflict('Record the lab receiving video in the app first', 'lab_video_required');
+  }
   const report = await integrity(s);
   await tx(async (c) => {
     try {

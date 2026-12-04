@@ -31,15 +31,22 @@ class Session extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> login({required String regionCode, required String email, required String mobile, required String password}) async {
-    final r = await Api.I.post('/auth/login', {'regionCode': regionCode, 'email': email, 'mobile': mobile, 'password': password}) as Map;
+  /// OTP step 1. Returns {requestId, channel, sentTo, expiresInSec, testCode?}.
+  Future<Json> requestOtp({required String regionCode, required String mobile, bool byEmail = false}) async =>
+      Json.from(await Api.I.post('/auth/otp/request', {'regionCode': regionCode, 'mobile': mobile, if (byEmail) 'channel': 'email'}) as Map);
+
+  /// OTP step 2: exchanges the code for a session token.
+  Future<void> verifyOtp({required String requestId, required String code}) async {
+    final r = await Api.I.post('/auth/otp/verify', {'requestId': requestId, 'code': code, 'client': 'app'}) as Map;
     await Api.I.setToken(r['token'] as String);
     user = Json.from(r['user'] as Map);
     notifyListeners();
   }
 
   Future<void> logout() async {
+    final t = Api.I.token;
     await Api.I.setToken(null);
+    if (t != null) Api.I.revoke(t); // end the session on the server too (best effort)
     user = null;
     notifyListeners();
   }

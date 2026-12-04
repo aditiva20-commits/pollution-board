@@ -14,6 +14,7 @@ import reprintRoutes from './routes/reprints.js';
 import sampleRoutes from './routes/samples.js';
 import userRoutes from './routes/users.js';
 import reportRoutes from './routes/reports.js';
+import uploadRoutes from './routes/uploads.js';
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -47,6 +48,7 @@ export function createApp() {
   api.use(sampleRoutes);
   api.use(userRoutes);
   api.use(reportRoutes);
+  api.use(uploadRoutes);
   app.use('/api', api);
 
   app.use((_req, _res, next) => next(new HttpError(404, 'Not found', 'not_found')));

@@ -101,29 +101,6 @@ class _SampleDetailViewState extends State<SampleDetailView> {
     }
   }
 
-  Future<void> _receive(String condition) async {
-    final remark = TextEditingController();
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (c) => AlertDialog(
-        title: Text(condition == 'intact' ? 'Seal intact' : 'Seal damaged'),
-        content: TextField(controller: remark, maxLines: 3, decoration: const InputDecoration(labelText: 'Remark', hintText: 'Condition of the packet and labels H and V')),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(c, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Record receipt')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    try {
-      await Api.I.post('/samples/${Uri.encodeComponent(code)}/receipt', {'condition': condition, 'remark': remark.text.trim()});
-      if (mounted) showMsg(context, 'Receipt recorded');
-      await widget.onChanged();
-    } catch (e) {
-      if (mounted) showMsg(context, e, error: true);
-    }
-  }
-
   void _openPhoto(String id) => Navigator.push(
         context,
         MaterialPageRoute(
@@ -142,6 +119,7 @@ class _SampleDetailViewState extends State<SampleDetailView> {
     final media = (s['media'] as List).cast<Map>();
     final photos = media.where((m) => m['kind'] == 'photo').toList();
     final videos = media.where((m) => m['kind'] == 'video').toList();
+    final labVideos = media.where((m) => m['kind'] == 'lab_video').toList();
     final videoMs = videos.fold<num>(0, (a, m) => a + ((m['durationMs'] as num?) ?? 0));
     final flags = (s['flags'] as List).cast<String>();
     final lab = s['labReceipt'] as Map?;
@@ -209,25 +187,30 @@ class _SampleDetailViewState extends State<SampleDetailView> {
           ),
           if (Session.I.isLab && lab == null) ...[
             const SizedBox(height: 10),
-            Row(children: [
-              Expanded(child: FilledButton(onPressed: () => _receive('intact'), child: const Text('Received · seal intact'))),
-              const SizedBox(width: 8),
-              Expanded(
-                child: FilledButton(
-                  style: FilledButton.styleFrom(backgroundColor: Theme.of(context).colorScheme.error),
-                  onPressed: () => _receive('damaged'),
-                  child: const Text('Received · seal damaged'),
-                ),
-              ),
-            ]),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(52)),
+              icon: const Icon(Icons.videocam),
+              label: const Text('Receive at lab – record video'),
+              onPressed: () async {
+                final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => RecorderScreen(sub: s, lab: true)));
+                if (ok == true && context.mounted) showMsg(context, 'Receipt recorded');
+                await widget.onChanged();
+              },
+            ),
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('Film the sealed packet and both labels before opening it. The receipt is saved when the video is uploaded.'),
+            ),
           ],
         ]),
       ),
       SectionCard(
-        title: 'Sealing video',
+        title: 'Videos',
         child: FilledButton.tonalIcon(
           icon: const Icon(Icons.play_circle_outline),
-          label: Text('Play video (${videos.length} segment${videos.length == 1 ? '' : 's'}) with custody timeline'),
+          label: Text(labVideos.isEmpty
+              ? 'Play sealing video (${videos.length} segment${videos.length == 1 ? '' : 's'}) with custody timeline'
+              : 'Compare sealing and lab videos side by side'),
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VideoScreen(sub: s))),
         ),
       ),

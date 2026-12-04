@@ -1,12 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../config.dart';
 import '../session.dart';
-import '../util.dart';
 import '../widgets/common.dart';
 import 'settings_screen.dart';
 
+/// Sign-in with regional area + registered mobile number + one-time code (no passwords).
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
   @override
@@ -14,47 +17,93 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _form = GlobalKey<FormState>();
-  final _email = TextEditingController();
   final _mobile = TextEditingController();
-  final _pass = TextEditingController();
+  final _code = TextEditingController();
   List<Json> _regions = [];
   String? _region;
+  Json _channels = const {};
+  Json? _otp; // current OTP request
   String? _error;
-  bool _busy = false, _loadingRegions = true, _hide = true;
+  bool _busy = false, _loadingRegions = true;
+  int _resendIn = 0;
+  Timer? _timer;
 
   @override
   void initState() {
     super.initState();
-    _loadRegions();
+    _load();
   }
 
-  Future<void> _loadRegions() async {
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _load() async {
     setState(() {
       _loadingRegions = true;
       _error = null;
     });
     try {
       final r = await Api.I.getList('/regions');
+      Json ch = const {};
+      try {
+        ch = await Api.I.getMap('/auth/otp/channels');
+      } catch (_) {}
       setState(() {
         _regions = r;
-        _region ??= r.isNotEmpty ? r.first['code'] as String : null;
+        _channels = ch;
+        _region ??= r.any((x) => x['code'] == 'LKO') ? 'LKO' : (r.isNotEmpty ? r.first['code'] as String : null);
       });
     } catch (e) {
-      setState(() => _error = 'Cannot load regional areas: $e');
+      setState(() => _error = 'Cannot reach the server: $e');
     } finally {
       if (mounted) setState(() => _loadingRegions = false);
     }
   }
 
-  Future<void> _submit() async {
-    if (!_form.currentState!.validate() || _region == null) return;
+  void _startCountdown() {
+    _timer?.cancel();
+    setState(() => _resendIn = 30);
+    _timer = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted) return t.cancel();
+      setState(() => _resendIn = _resendIn > 0 ? _resendIn - 1 : 0);
+      if (_resendIn == 0) t.cancel();
+    });
+  }
+
+  Future<void> _send({bool byEmail = false}) async {
+    final m = _mobile.text.replaceAll(RegExp(r'\D'), '');
+    if (_region == null) return setState(() => _error = 'Choose your regional area');
+    if (m.length != 10) return setState(() => _error = 'Enter your 10-digit registered mobile number');
     setState(() {
       _busy = true;
       _error = null;
     });
     try {
-      await Session.I.login(regionCode: _region!, email: _email.text.trim(), mobile: _mobile.text.trim(), password: _pass.text);
+      final r = await Session.I.requestOtp(regionCode: _region!, mobile: m, byEmail: byEmail);
+      setState(() {
+        _otp = r;
+        _code.text = '';
+      });
+      _startCountdown();
+    } catch (e) {
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _verify() async {
+    final c = _code.text.replaceAll(RegExp(r'\D'), '');
+    if (c.length != 6) return setState(() => _error = 'Enter the 6-digit code');
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await Session.I.verifyOtp(requestId: _otp!['requestId'] as String, code: c);
     } catch (e) {
       if (mounted) setState(() => _error = e.toString());
     } finally {
@@ -65,6 +114,7 @@ class _LoginScreenState extends State<LoginScreen> {
   @override
   Widget build(BuildContext context) {
     final t = Theme.of(context);
+    final otp = _otp;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -72,14 +122,13 @@ class _LoginScreenState extends State<LoginScreen> {
             padding: const EdgeInsets.all(20),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 460),
-              child: Form(
-                key: _form,
-                child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  const Center(child: AppLogo(size: 96)),
-                  const SizedBox(height: 14),
-                  Text(AppConfig.appName, textAlign: TextAlign.center, style: t.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800, color: t.colorScheme.primary)),
-                  Text('Sample collection & chain of custody', textAlign: TextAlign.center, style: t.textTheme.bodyLarge),
-                  const SizedBox(height: 24),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Center(child: AppLogo(size: 96)),
+                const SizedBox(height: 14),
+                Text(AppConfig.appName, textAlign: TextAlign.center, style: t.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800, color: t.colorScheme.primary)),
+                Text('Sample collection & chain of custody', textAlign: TextAlign.center, style: t.textTheme.bodyLarge),
+                const SizedBox(height: 24),
+                if (otp == null) ...[
                   if (_loadingRegions)
                     const LinearProgressIndicator()
                   else
@@ -89,75 +138,87 @@ class _LoginScreenState extends State<LoginScreen> {
                       decoration: const InputDecoration(labelText: 'Regional area', prefixIcon: Icon(Icons.map_outlined)),
                       items: [for (final r in _regions) DropdownMenuItem(value: r['code'] as String, child: Text(r['name'] as String))],
                       onChanged: (v) => setState(() => _region = v),
-                      validator: (v) => v == null ? 'Choose your regional area' : null,
                     ),
                   const SizedBox(height: 14),
-                  TextFormField(
-                    controller: _email,
-                    keyboardType: TextInputType.emailAddress,
-                    autofillHints: const [AutofillHints.email],
-                    decoration: const InputDecoration(labelText: 'Official email', prefixIcon: Icon(Icons.email_outlined)),
-                    validator: (v) => (v ?? '').contains('@') ? null : 'Enter your official email',
-                  ),
-                  const SizedBox(height: 14),
-                  TextFormField(
+                  TextField(
                     controller: _mobile,
                     keyboardType: TextInputType.phone,
                     maxLength: 10,
-                    decoration: const InputDecoration(labelText: 'Mobile number', prefixIcon: Icon(Icons.phone_android), counterText: ''),
-                    validator: (v) => RegExp(r'^\d{10}$').hasMatch((v ?? '').trim()) ? null : 'Enter the 10-digit mobile number',
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    decoration: const InputDecoration(labelText: 'Registered mobile number', prefixIcon: Icon(Icons.phone_android), prefixText: '+91 ', counterText: ''),
+                    onSubmitted: (_) => _send(),
                   ),
-                  const SizedBox(height: 14),
-                  TextFormField(
-                    controller: _pass,
-                    obscureText: _hide,
-                    autofillHints: const [AutofillHints.password],
-                    decoration: InputDecoration(
-                      labelText: 'Password',
-                      prefixIcon: const Icon(Icons.lock_outline),
-                      suffixIcon: IconButton(icon: Icon(_hide ? Icons.visibility : Icons.visibility_off), onPressed: () => setState(() => _hide = !_hide)),
-                    ),
-                    validator: (v) => (v ?? '').isEmpty ? 'Enter your password' : null,
-                    onFieldSubmitted: (_) => _submit(),
+                  const SizedBox(height: 16),
+                  FilledButton(onPressed: _busy || _loadingRegions ? null : _send, child: Text(_busy ? 'Sending…' : 'Send code')),
+                  if (_channels['email'] == true && _channels['sms'] == true)
+                    TextButton(onPressed: _busy ? null : () => _send(byEmail: true), child: const Text('Send the code to my email instead')),
+                ] else ...[
+                  Text(
+                    otp['channel'] == 'test' ? 'Test mode – no SMS or email is set up on the server yet.' : 'We sent a 6-digit code to ${otp['sentTo']}${otp['channel'] == 'email' ? ' (email)' : ''}.',
+                    textAlign: TextAlign.center,
                   ),
-                  if (_error != null) ...[
-                    const SizedBox(height: 12),
-                    Text(_error!, style: TextStyle(color: t.colorScheme.error, fontWeight: FontWeight.w600)),
-                    if (_regions.isEmpty) TextButton(onPressed: _loadRegions, child: const Text('Retry')),
+                  if (otp['testCode'] != null) ...[
+                    const SizedBox(height: 10),
+                    FlagBox('Your code is ${otp['testCode']}. Test mode lets anyone who knows your mobile number sign in – set up SMS or email before real use.'),
                   ],
-                  const SizedBox(height: 18),
-                  FilledButton(
-                    onPressed: _busy ? null : _submit,
-                    child: _busy ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2.5)) : const Text('Sign in'),
-                  ),
-                  const SizedBox(height: 8),
-                  TextButton.icon(
-                    icon: const Icon(Icons.dns_outlined),
-                    label: Text('Server: ${Api.I.baseUrl}', overflow: TextOverflow.ellipsis),
-                    onPressed: () async {
-                      await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
-                      if (mounted) _loadRegions();
+                  const SizedBox(height: 14),
+                  TextField(
+                    controller: _code,
+                    autofocus: true,
+                    keyboardType: TextInputType.number,
+                    maxLength: 6,
+                    textAlign: TextAlign.center,
+                    autofillHints: const [AutofillHints.oneTimeCode],
+                    inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+                    style: const TextStyle(fontSize: 28, letterSpacing: 10, fontWeight: FontWeight.w700),
+                    decoration: const InputDecoration(labelText: 'Sign-in code', counterText: ''),
+                    onChanged: (v) {
+                      if (v.length == 6 && !_busy) _verify();
                     },
                   ),
-                  if (AppConfig.showDemoAccounts) ...[
-                    const SizedBox(height: 12),
-                    Text('Demo accounts (password ${AppConfig.demoPassword})', style: t.textTheme.labelLarge),
-                    const SizedBox(height: 6),
-                    Wrap(spacing: 8, runSpacing: 8, children: [
-                      for (final a in AppConfig.demoAccounts)
-                        ActionChip(
-                          label: Text(a.$1),
-                          onPressed: () => setState(() {
-                            if (_regions.any((r) => r['code'] == a.$2)) _region = a.$2;
-                            _email.text = a.$3;
-                            _mobile.text = a.$4;
-                            _pass.text = AppConfig.demoPassword;
-                          }),
-                        ),
-                    ]),
-                  ],
-                ]),
-              ),
+                  const SizedBox(height: 14),
+                  FilledButton(onPressed: _busy ? null : _verify, child: Text(_busy ? 'Checking…' : 'Sign in')),
+                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                    TextButton(
+                      onPressed: () => setState(() {
+                        _otp = null;
+                        _error = null;
+                      }),
+                      child: const Text('Change number'),
+                    ),
+                    TextButton(onPressed: _resendIn > 0 || _busy ? null : _send, child: Text(_resendIn > 0 ? 'Resend in $_resendIn s' : 'Resend code')),
+                  ]),
+                ],
+                if (_error != null) ...[
+                  const SizedBox(height: 8),
+                  Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: t.colorScheme.error, fontWeight: FontWeight.w600)),
+                  if (_regions.isEmpty) TextButton(onPressed: _load, child: const Text('Retry')),
+                ],
+                const SizedBox(height: 8),
+                TextButton.icon(
+                  icon: const Icon(Icons.dns_outlined),
+                  label: Text('Server: ${Api.I.baseUrl}', overflow: TextOverflow.ellipsis),
+                  onPressed: () async {
+                    await Navigator.push(context, MaterialPageRoute(builder: (_) => const SettingsScreen()));
+                    if (mounted) _load();
+                  },
+                ),
+                if (AppConfig.showDemoAccounts && otp == null) ...[
+                  const SizedBox(height: 8),
+                  Text('Demo accounts (fills region and mobile)', style: t.textTheme.labelLarge),
+                  const SizedBox(height: 6),
+                  Wrap(spacing: 8, runSpacing: 8, children: [
+                    for (final a in AppConfig.demoAccounts)
+                      ActionChip(
+                        label: Text(a.$1),
+                        onPressed: () => setState(() {
+                          if (_regions.any((r) => r['code'] == a.$2)) _region = a.$2;
+                          _mobile.text = a.$3;
+                        }),
+                      ),
+                  ]),
+                ],
+              ]),
             ),
           ),
         ),

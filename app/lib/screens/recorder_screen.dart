@@ -34,7 +34,8 @@ class _Seg {
 class RecorderScreen extends StatefulWidget {
   final Json sub;
   final Json? reprint; // set when recording an approved reprint / relabelling
-  const RecorderScreen({super.key, required this.sub, this.reprint});
+  final bool lab; // lab receiving video (no printing; ends with the lab receipt)
+  const RecorderScreen({super.key, required this.sub, this.reprint, this.lab = false});
   @override
   State<RecorderScreen> createState() => _RecorderScreenState();
 }
@@ -61,26 +62,35 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
   final _unreportedFailures = <Json>[];
   final _labels = <(String, Uint8List)>[];
   GeoFix? _videoGeo;
+  // Lab receiving
+  String? _labCondition; // intact | damaged
+  final _labRemark = TextEditingController();
 
   bool get _isReprint => widget.reprint != null;
+  bool get _isLab => widget.lab;
+  String get _videoTag => _isLab ? 'lab' : (_isReprint ? 'reprint' : 'collection');
   String get _subId => widget.sub['id'] as String;
   String get _code => widget.sub['sampleCode'] as String;
-  List<String> get _needed => _isReprint ? (widget.reprint!['copies'] as List).cast<String>() : const ['H', 'V'];
-  Map<String, String> get _checklist => _isReprint ? AppConfig.reprintChecklist : AppConfig.sealChecklist;
+  List<String> get _needed => _isLab ? const [] : _isReprint ? (widget.reprint!['copies'] as List).cast<String>() : const ['H', 'V'];
+  Map<String, String> get _checklist => _isLab ? AppConfig.labChecklist : _isReprint ? AppConfig.reprintChecklist : AppConfig.sealChecklist;
+  bool get _labReady => !_isLab || (_labCondition != null && (_labCondition == 'intact' || _labRemark.text.trim().length >= 5));
   bool get _reprintBlocks {
     final r = _openReprint;
-    if (r == null || _isReprint) return false;
+    if (r == null || _isReprint || _isLab) return false;
     if (r['status'] == 'pending') return true;
     return r['status'] == 'approved' && !(r['copies'] as List).cast<String>().every(_reprintPrinted.contains);
   }
   bool get _canStop =>
-      _recording && !_printing && _needed.every(_issued.contains) && !_reprintBlocks && _unreportedFailures.isEmpty && _checklist.keys.every((k) => _checks[k] == true);
+      _recording && !_printing && _needed.every(_issued.contains) && !_reprintBlocks && _unreportedFailures.isEmpty && _labReady &&
+      _checklist.keys.every((k) => _checks[k] == true);
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    if (_isReprint) {
+    if (_isLab) {
+      // nothing to print at the lab
+    } else if (_isReprint) {
       _issued.addAll((widget.reprint!['printedCopies'] as List? ?? const []).cast<String>());
     } else {
       for (final p in (widget.sub['prints'] as List).cast<Map>()) {
@@ -108,13 +118,13 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
     final cams = await availableCameras();
     if (cams.isEmpty) throw Exception('No camera found on this device');
     final cam = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
-    // 480p at ~1.2 Mbit/s ≈ 9 MB per minute: clear enough to read labels, small enough for field uploads.
-    var c = CameraController(cam, ResolutionPreset.medium, enableAudio: true, videoBitrate: 1200000, audioBitrate: 64000);
+    // Evidence standard: 1080p, 30 fps, H.264 (the platform's MP4 encoder), 3 Mbit/s video ≈ 23 MB per minute.
+    var c = CameraController(cam, ResolutionPreset.veryHigh, enableAudio: true, fps: 30, videoBitrate: 3000000, audioBitrate: 128000);
     try {
       await c.initialize();
     } catch (_) {
       await c.dispose();
-      c = CameraController(cam, ResolutionPreset.medium, enableAudio: false, videoBitrate: 1200000); // no microphone / permission
+      c = CameraController(cam, ResolutionPreset.veryHigh, enableAudio: false, fps: 30, videoBitrate: 3000000); // no microphone / permission
       await c.initialize();
     }
     _cam = c;
@@ -134,7 +144,7 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
       await _initCamera();
       _sw.start();
       await _beginSegment();
-      _event('recording_started', _isReprint ? 'REPRINT #${widget.reprint!['seqNo']} RECORDING STARTED' : 'RECORDING STARTED');
+      _event('recording_started', _isLab ? 'LAB RECEIVING VIDEO STARTED' : _isReprint ? 'REPRINT #${widget.reprint!['seqNo']} RECORDING STARTED' : 'RECORDING STARTED');
       _tick = Timer.periodic(const Duration(seconds: 1), (_) {
         if (mounted) setState(() {});
       });
@@ -206,7 +216,13 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
   void _event(String type, String text, {bool send = true}) {
     _overlay.add(_Ev(DateTime.now(), text));
     if (send) {
-      _queue.add({'type': type, 'message': text, 'clientAt': DateTime.now().toUtc().toIso8601String(), 'videoOffsetMs': _sw.elapsedMilliseconds});
+      _queue.add({
+        'type': type,
+        'message': text,
+        'clientAt': DateTime.now().toUtc().toIso8601String(),
+        'videoOffsetMs': _sw.elapsedMilliseconds,
+        'data': {'video': _videoTag},
+      });
     }
     if (mounted) setState(() {});
   }
@@ -384,13 +400,13 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
       _finishing = true;
       _status = 'Saving video…';
     });
-    _event('recording_stopped', _isReprint ? 'STOPPED – NEW LABEL APPLIED' : 'STOPPED – SAMPLE SEALED');
+    _event('recording_stopped', _isLab ? 'STOPPED – RECEIVED AT LAB, SEAL ${(_labCondition ?? '').toUpperCase()}' : _isReprint ? 'STOPPED – NEW LABEL APPLIED' : 'STOPPED – SAMPLE SEALED');
     await _endSegment();
     _tick?.cancel();
     _sw.stop();
     await WakelockPlus.disable();
     await _flushEvents();
-    final kind = _isReprint ? 'reprint_video' : 'video';
+    final kind = _isLab ? 'lab_video' : _isReprint ? 'reprint_video' : 'video';
     for (var i = 0; i < _segments.length; i++) {
       final s = _segments[i];
       final ext = s.path.contains('.') ? s.path.substring(s.path.lastIndexOf('.')) : '.mp4';
@@ -405,10 +421,12 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
         'capturedAt': s.startedAt.toUtc().toIso8601String(),
         'durationMs': s.endMs - s.startMs,
         if (_isReprint) 'reprintId': widget.reprint!['id'],
-        'meta': {'segment': i + 1, 'segments': _segments.length, 'offsetMs': s.startMs},
+        'meta': {'segment': i + 1, 'segments': _segments.length, 'offsetMs': s.startMs, 'video': _videoTag},
       });
     }
-    await PendingUploads.I.addFinal(_isReprint
+    await PendingUploads.I.addFinal(_isLab
+        ? {'subId': _subId, 'type': 'receipt', 'code': _code, 'body': {'condition': _labCondition, 'remark': _labRemark.text.trim()}}
+        : _isReprint
         ? {'subId': _subId, 'type': 'reprint', 'reprintId': widget.reprint!['id']}
         : {
             'subId': _subId,
@@ -511,6 +529,20 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
               const CircularProgressIndicator(),
               const SizedBox(height: 16),
               Text(_status!, style: const TextStyle(color: Colors.white, fontSize: 16), textAlign: TextAlign.center),
+              const SizedBox(height: 12),
+              ListenableBuilder(
+                listenable: PendingUploads.I,
+                builder: (_, __) {
+                  final p = PendingUploads.I.progress;
+                  if (p == null) return const SizedBox.shrink();
+                  return Column(children: [
+                    LinearProgressIndicator(value: p, minHeight: 6),
+                    const SizedBox(height: 6),
+                    Text('${PendingUploads.I.currentName} ${(p * 100).round()}% · ${fmtSize(PendingUploads.I.sent)} of ${fmtSize(PendingUploads.I.total)}',
+                        style: const TextStyle(color: Colors.white70)),
+                  ]);
+                },
+              ),
             ],
             if (_uploadFailed) ...[
               const Icon(Icons.cloud_off, color: Colors.orange, size: 48),
@@ -587,7 +619,7 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text('GPS ${fmtGeo(g)}', style: band),
                 Text('${fmtDate(now)}:${now.second.toString().padLeft(2, '0')}', style: band),
-                Text('${Session.I.name} · ${user['empCode'] ?? ''} · ${_isReprint ? 'REPRINT #${widget.reprint!['seqNo']}' : widget.sub['testName']}', style: band),
+                Text('${Session.I.name} · ${user['empCode'] ?? ''} · ${_isLab ? 'LAB RECEIVING' : _isReprint ? 'REPRINT #${widget.reprint!['seqNo']}' : widget.sub['testName']}', style: band),
               ]),
             ),
           ),
@@ -598,9 +630,10 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
         child: Theme(
           data: ThemeData(brightness: Brightness.dark, useMaterial3: true, colorSchemeSeed: const Color(0xFF0B6E4F)),
           child: ListView(padding: const EdgeInsets.fromLTRB(14, 10, 14, 16), children: [
-            Text('Keep recording. Labels print from here and the video does not stop.', style: TextStyle(color: Colors.white.withValues(alpha: 0.8))),
+            Text(_isLab ? 'Show the sealed packet and both labels on camera before opening anything.' : 'Keep recording. Labels print from here and the video does not stop.',
+                style: TextStyle(color: Colors.white.withValues(alpha: 0.8))),
             const SizedBox(height: 10),
-            FilledButton.icon(
+            if (!_isLab) FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(52)),
               onPressed: _recording && !_printing && _unreportedFailures.isEmpty && !_needed.every(_issued.contains) ? _print : null,
               icon: _printing ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white)) : const Icon(Icons.print),
@@ -640,24 +673,55 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
                     : null,
                 title: Text(e.value, style: const TextStyle(color: Colors.white)),
               ),
+            if (_isLab) ...[
+              const SizedBox(height: 6),
+              const Text('Seal condition', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 6),
+              SegmentedButton<String>(
+                segments: const [
+                  ButtonSegment(value: 'intact', label: Text('Intact'), icon: Icon(Icons.verified)),
+                  ButtonSegment(value: 'damaged', label: Text('Damaged'), icon: Icon(Icons.report)),
+                ],
+                emptySelectionAllowed: true,
+                selected: {if (_labCondition != null) _labCondition!},
+                onSelectionChanged: _recording
+                    ? (v) {
+                        _labCondition = v.isEmpty ? null : v.first;
+                        if (_labCondition != null) _event('lab_condition', 'SEAL MARKED ${_labCondition!.toUpperCase()}');
+                      }
+                    : null,
+              ),
+              const SizedBox(height: 10),
+              TextField(
+                controller: _labRemark,
+                maxLines: 2,
+                style: const TextStyle(color: Colors.white),
+                onChanged: (_) => setState(() {}),
+                decoration: InputDecoration(
+                  labelText: _labCondition == 'damaged' ? 'Describe the damage (required)' : 'Remark (optional)',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 6),
+            ],
             if (_unreportedFailures.isNotEmpty)
               const Padding(
                 padding: EdgeInsets.only(bottom: 8),
                 child: Text('A failed print is waiting for the network to be reported. Keep recording.', style: TextStyle(color: Colors.orangeAccent)),
               ),
-            if (!_isReprint && _openReprint == null)
+            if (!_isReprint && !_isLab && _openReprint == null)
               OutlinedButton.icon(
                 onPressed: _recording && _issued.isNotEmpty && !_printing ? _requestReprint : null,
                 icon: const Icon(Icons.report_problem_outlined),
                 label: const Text('A printed label is damaged / did not print'),
               ),
-            if (!_isReprint && _openReprint != null) _reprintPanel(),
+            if (!_isReprint && !_isLab && _openReprint != null) _reprintPanel(),
             const SizedBox(height: 10),
             FilledButton.icon(
               style: FilledButton.styleFrom(minimumSize: const Size.fromHeight(52)),
               onPressed: _canStop ? _stopAndSeal : null,
               icon: const Icon(Icons.stop_circle_outlined),
-              label: Text(_isReprint ? 'Stop & finish reprint' : 'Stop & seal sample'),
+              label: Text(_isLab ? 'Stop & record receipt' : _isReprint ? 'Stop & finish reprint' : 'Stop & seal sample'),
             ),
             const SizedBox(height: 6),
             TextButton(onPressed: _cancel, child: const Text('Cancel recording')),
