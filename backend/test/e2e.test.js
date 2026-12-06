@@ -77,12 +77,15 @@ test('full custody workflow with tamper protections', async () => {
   // --- transaction with two sub-transactions
   const types = (await call(ravi, 'GET', '/test-types')).data;
   assert.ok(types.length >= 9);
-  const t = await call(ravi, 'POST', '/transactions', { siteName: 'Gomti outfall near Daliganj', village: 'Daliganj', district: 'Lucknow', purpose: 'Complaint', tests: ['SURFACE_WATER', 'SOIL'] });
+  assert.equal((await call(ravi, 'POST', '/transactions', { siteName: 'X', village: 'Y', district: 'Z', tests: ['SOIL'] })).status, 400, 'site GPS required');
+  const t = await call(ravi, 'POST', '/transactions', { siteName: 'Gomti outfall near Daliganj', village: 'Daliganj', district: 'Lucknow', purpose: 'Complaint', tests: ['SURFACE_WATER', 'SOIL'],
+    siteGps: { lat: 26.8711, lng: 80.9302, accuracy: 7 }, place: { source: 'manual' } });
   assert.equal(t.status, 201, JSON.stringify(t.data));
   assert.equal(t.data.subs.length, 2);
   const water = t.data.subs.find((s) => s.testCode === 'SURFACE_WATER');
   const soil = t.data.subs.find((s) => s.testCode === 'SOIL');
   assert.match(water.sampleCode, /^LKO\d{4}-\d{4}-SW1$/);
+  assert.equal(t.data.site.gps.lat, 26.8711); assert.equal(t.data.site.place.source, 'manual');
 
   // other region cannot see it
   assert.equal((await call(suresh, 'GET', `/transactions/${t.data.id}`)).status, 403);

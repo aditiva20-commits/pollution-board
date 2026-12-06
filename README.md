@@ -83,6 +83,21 @@ For Google Play, create an upload keystore ([Flutter guide](https://docs.flutter
 `app/assets/images/logo.png` is a **placeholder emblem**. Replace it with your board's official logo
 (square PNG, 1024×1024, same file name). The app icon on all platforms is generated from this file.
 
+## Sign-in codes (OTP) and nearby places – server settings
+
+Set these on the API service (Render → pollution-board-api → Environment):
+
+| Setting | Purpose |
+|---|---|
+| `BREVO_API_KEY`, `OTP_EMAIL_FROM` (optional `OTP_EMAIL_NAME`) | Email sign-in codes through Brevo (free 300/day; works on hosts that block SMTP) |
+| `MSG91_AUTH_KEY`, `MSG91_OTP_TEMPLATE_ID` | SMS sign-in codes through MSG91 (DLT-approved template). Email is used if SMS fails |
+| `OTP_TEST_MODE=true` | Trials only: the code is shown on screen; anyone who knows a registered mobile number can sign in |
+| `SESSION_DAYS` (default 7) | How long a sign-in lasts. Sign-out, disabling a user and "Sign out everywhere" end sessions immediately |
+| `OSM_CONTACT` | Contact e-mail sent to OpenStreetMap with nearby-place lookups (recommended by their usage policy) |
+
+Nearby establishments come from OpenStreetMap (Overpass API) and village/district from Nominatim, requested by the
+server with caching and one request at a time. Places © OpenStreetMap contributors.
+
 ## 3. How the app works
 
 1. **Login** – regional area + official email + mobile + password must all match (5 wrong attempts lock the account for 15 min).

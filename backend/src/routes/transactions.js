@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { query, tx } from '../db.js';
-import { ah, str, bad, notFound, iso } from '../util.js';
+import { ah, str, num, bad, notFound, iso } from '../util.js';
 import { requireRole, assertRegion } from '../auth.js';
 import { appendEvent } from '../custody.js';
 
@@ -42,7 +42,9 @@ const listSql = `
 
 const txnOut = (t) => ({
   id: t.id, txnNo: t.txn_no, regionCode: t.region_code, purpose: t.purpose,
-  site: { name: t.site_name, owner: t.owner_name, ownerMobile: t.owner_mobile, village: t.village, district: t.district, address: t.address },
+  site: { name: t.site_name, owner: t.owner_name, ownerMobile: t.owner_mobile, village: t.village, district: t.district, address: t.address,
+    gps: t.site_lat == null ? null : { lat: t.site_lat, lng: t.site_lng, accuracy: t.site_accuracy, mocked: t.site_mocked },
+    place: t.site_place_source ? { source: t.site_place_source, ref: t.site_place_ref, category: t.site_category, distanceM: t.site_place_distance_m } : null },
   createdBy: t.created_by_name, createdAt: iso(t.created_at), subs: t.subs,
 });
 
@@ -82,6 +84,16 @@ r.post('/transactions', requireRole('officer', 'supervisor'), ah(async (req, res
     address: str(b.address, { max: 500, name: 'Address' }),
   };
   const purpose = str(b.purpose || PURPOSES[0], { min: 1, max: 100, name: 'Purpose' });
+  // Live GPS of the site (required for new collections) and how the establishment was chosen
+  const g = b.siteGps || {};
+  if (g.lat == null || g.lng == null) throw bad('Capture the live GPS location of the site first');
+  const gps = { lat: num(g.lat, { min: -90, max: 90, name: 'Latitude' }), lng: num(g.lng, { min: -180, max: 180, name: 'Longitude' }),
+    accuracy: g.accuracy == null ? null : num(g.accuracy, { min: 0, max: 100000, name: 'Accuracy' }), mocked: !!g.mocked };
+  const pl = b.place || {};
+  const placeSource = pl.source === 'osm' ? 'osm' : 'manual';
+  const placeRef = placeSource === 'osm' ? str(pl.ref, { max: 60, name: 'Place' }) || null : null;
+  const placeCategory = str(pl.category, { max: 80, name: 'Category' }) || null;
+  const placeDist = pl.distanceM == null || placeSource !== 'osm' ? null : num(pl.distanceM, { min: 0, max: 100000, name: 'Distance' });
   const tests = Array.isArray(b.tests) ? [...new Set(b.tests.map(String))] : [];
   if (!tests.length) throw bad('Choose at least one test');
 
@@ -92,9 +104,11 @@ r.post('/transactions', requireRole('officer', 'supervisor'), ah(async (req, res
     const n = (await c.query(`INSERT INTO txn_counters (region_code, yymm, last) VALUES ($1,$2,1)
       ON CONFLICT (region_code, yymm) DO UPDATE SET last = txn_counters.last + 1 RETURNING last`, [region, yymm])).rows[0].last;
     const txnNo = `${region}${yymm}-${String(n).padStart(4, '0')}`;
-    const t = (await c.query(`INSERT INTO transactions (txn_no, region_code, purpose, site_name, owner_name, owner_mobile, village, district, address, created_by)
-      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) RETURNING id, txn_no`,
-    [txnNo, region, purpose, site.name, site.owner, site.mobile, site.village, site.district, site.address, req.user.id])).rows[0];
+    const t = (await c.query(`INSERT INTO transactions (txn_no, region_code, purpose, site_name, owner_name, owner_mobile, village, district, address, created_by,
+        site_lat, site_lng, site_accuracy, site_mocked, site_place_source, site_place_ref, site_category, site_place_distance_m)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18) RETURNING id, txn_no`,
+    [txnNo, region, purpose, site.name, site.owner, site.mobile, site.village, site.district, site.address, req.user.id,
+      gps.lat, gps.lng, gps.accuracy, gps.mocked, placeSource, placeRef, placeCategory, placeDist])).rows[0];
     for (const code of tests) await createSub(c, t, code, req.user.id);
     return t.id;
   });

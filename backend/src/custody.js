@@ -52,6 +52,7 @@ export function sealPayload(s, photos, videos, prints) {
 
 const SUB_SQL = `
   SELECT s.*, t.txn_no, t.region_code, t.site_name, t.owner_name, t.owner_mobile, t.village, t.district, t.purpose,
+         t.site_lat, t.site_lng, t.site_accuracy, t.site_place_source, t.site_category,
          tt.name AS test_name, tt.short AS test_short, tt.fields AS test_fields,
          u.name AS officer_name, u.emp_code AS officer_emp_code
   FROM sub_transactions s
@@ -103,7 +104,8 @@ export async function subDetail(s) {
     `SELECT l.*, u.name AS by_name FROM lab_receipts l JOIN users u ON u.id=l.received_by WHERE l.sub_id=$1`, [s.id])).rows[0];
   return {
     id: s.id, txnId: s.txn_id, txnNo: s.txn_no, regionCode: s.region_code,
-    site: { name: s.site_name, owner: s.owner_name, ownerMobile: s.owner_mobile, village: s.village, district: s.district, purpose: s.purpose },
+    site: { name: s.site_name, owner: s.owner_name, ownerMobile: s.owner_mobile, village: s.village, district: s.district, purpose: s.purpose,
+      gps: s.site_lat == null ? null : { lat: s.site_lat, lng: s.site_lng, accuracy: s.site_accuracy }, placeSource: s.site_place_source, category: s.site_category },
     testCode: s.test_code, testName: s.test_name, testShort: s.test_short, testFields: s.test_fields,
     sampleCode: s.sample_code, status: s.status, step: s.step,
     officer: s.officer_id ? { id: s.officer_id, name: s.officer_name, empCode: s.officer_emp_code } : null,

@@ -15,6 +15,7 @@ import sampleRoutes from './routes/samples.js';
 import userRoutes from './routes/users.js';
 import reportRoutes from './routes/reports.js';
 import uploadRoutes from './routes/uploads.js';
+import placeRoutes from './routes/places.js';
 
 const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
 
@@ -49,6 +50,7 @@ export function createApp() {
   api.use(userRoutes);
   api.use(reportRoutes);
   api.use(uploadRoutes);
+  api.use(placeRoutes);
   app.use('/api', api);
 
   app.use((_req, _res, next) => next(new HttpError(404, 'Not found', 'not_found')));
