@@ -1,3 +1,5 @@
+// API address: same server by default; set window.PB_API_BASE in config.js when the portal is hosted elsewhere.
+const API = (window.PB_API_BASE || '').replace(/\/$/, '') + '/api';
 // Pollution Board web portal – dashboard, samples register, approvals, users.
 // Talks to the same /api as the mobile app. No build step, no external libraries.
 const $ = (s, r = document) => r.querySelector(s);
@@ -26,7 +28,7 @@ class ApiError extends Error { constructor(status, msg, code) { super(msg); this
 async function api(path, { method = 'GET', body } = {}) {
   let res;
   try {
-    res = await fetch('/api' + path, { method, headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: `Bearer ${S.token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
+    res = await fetch(API + path, { method, headers: { 'Content-Type': 'application/json', ...(S.token ? { Authorization: `Bearer ${S.token}` } : {}) }, body: body ? JSON.stringify(body) : undefined });
   } catch { throw new ApiError(0, 'Cannot reach the server. Check your connection; a sleeping free server can take a minute to wake.'); }
   const data = res.headers.get('content-type')?.includes('json') ? await res.json() : null;
   if (res.status === 401 && S.token) { logout(); throw new ApiError(401, 'Session expired – sign in again'); }
@@ -34,7 +36,7 @@ async function api(path, { method = 'GET', body } = {}) {
   return data;
 }
 async function blobUrl(mediaId) {
-  const res = await fetch(`/api/media/${mediaId}/file`, { headers: { Authorization: `Bearer ${S.token}` } });
+  const res = await fetch(`${API}/media/${mediaId}/file`, { headers: { Authorization: `Bearer ${S.token}` } });
   if (!res.ok) throw new Error('File not available');
   return URL.createObjectURL(await res.blob());
 }
@@ -81,7 +83,7 @@ function barcodeSvg(text) {
 
 // ---------------- auth ----------------
 function logout() {
-  if (S.token) fetch('/api/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${S.token}` } }).catch(() => {});
+  if (S.token) fetch(API + '/auth/logout', { method: 'POST', headers: { Authorization: `Bearer ${S.token}` } }).catch(() => {});
   S.token = null; S.user = null; try { sessionStorage.removeItem('pb.token'); } catch { /* ignore */ } location.hash = ''; render(); }
 
 async function loginView() {

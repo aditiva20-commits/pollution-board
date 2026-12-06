@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,7 +18,10 @@ import reportRoutes from './routes/reports.js';
 import uploadRoutes from './routes/uploads.js';
 import placeRoutes from './routes/places.js';
 
-const publicDir = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'public');
+// Web portal files: PORTAL_DIR if set, else backend/public, else ../web (repo with frontend/backend/web folders).
+const here = path.dirname(fileURLToPath(import.meta.url));
+const publicDir = [process.env.PORTAL_DIR, path.join(here, '..', 'public'), path.join(here, '..', '..', 'web')]
+  .find((d) => d && fs.existsSync(path.join(d, 'index.html'))) || path.join(here, '..', 'public');
 
 export function createApp() {
   const app = express();
