@@ -67,6 +67,17 @@ test('full custody workflow with tamper protections', async () => {
   assert.equal((await call(t1, 'GET', '/me')).status, 200);
   assert.equal((await call(t1, 'POST', '/auth/logout')).status, 200);
   assert.equal((await call(t1, 'GET', '/me')).status, 401, 'token stops working after sign-out');
+  // temporary fixed code while no SMS/email service is configured
+  process.env.OTP_TEST_MODE = 'false';
+  await query(`DELETE FROM otp_codes`);
+  const fx = await call(null, 'POST', '/auth/otp/request', { regionCode: 'LKO', mobile: '9876500009' });
+  assert.equal(fx.data.channel, 'fixed'); assert.equal(fx.data.codeLength, 4); assert.equal(fx.data.testCode, undefined);
+  assert.equal((await call(null, 'POST', '/auth/otp/verify', { requestId: fx.data.requestId, code: '2222' })).status, 401);
+  assert.equal((await call(null, 'POST', '/auth/otp/verify', { requestId: fx.data.requestId, code: '1111' })).status, 200);
+  process.env.BREVO_API_KEY = 'x'; process.env.OTP_EMAIL_FROM = 'otp@example.org';
+  assert.equal((await call(null, 'GET', '/auth/otp/channels')).data.fixedCode, false, 'fixed code switches off once email/SMS is configured');
+  delete process.env.BREVO_API_KEY; delete process.env.OTP_EMAIL_FROM;
+  process.env.OTP_TEST_MODE = 'true';
   await query(`DELETE FROM otp_codes`); // reset the 30 s throttle for the logins below
   const ravi = await login('ravi@demo.pb.gov.in', '9876500001');
   const priya = await login('priya@demo.pb.gov.in', '9876500002');

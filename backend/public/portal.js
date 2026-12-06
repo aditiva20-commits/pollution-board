@@ -100,12 +100,12 @@ async function loginView() {
     <form id="vf" novalidate hidden>
       <p id="sentto" class="muted" style="margin:0"></p>
       <p id="testcode" class="note" hidden></p>
-      <label class="f">6-digit code<input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required style="font-size:24px;letter-spacing:8px;text-align:center"></label>
+      <label class="f">Sign-in code<input name="code" inputmode="numeric" maxlength="6" autocomplete="one-time-code" required style="font-size:24px;letter-spacing:8px;text-align:center"></label>
       <button class="btn pri">Sign in</button>
       <div style="display:flex;justify-content:space-between"><button type="button" class="btn" id="back">Change number</button><button type="button" class="btn" id="resend" disabled>Resend</button></div>
     </form>
     <p class="err" id="lerr"></p></div></div>`;
-  let reqId = null, timer = null;
+  let reqId = null, timer = null, codeLen = 6;
   const send = async (byEmail) => {
     const f = Object.fromEntries(new FormData($('#lf')));
     $('#lerr').textContent = '';
@@ -115,9 +115,11 @@ async function loginView() {
       reqId = r.requestId;
       try { localStorage.setItem('pb.region', f.regionCode); } catch { /* ignore */ }
       $('#lf').hidden = true; $('#vf').hidden = false;
-      $('#sentto').textContent = r.channel === 'test' ? 'Test mode – SMS and email are not set up on the server yet.' : `Code sent to ${r.sentTo}${r.channel === 'email' ? ' (email)' : ''}.`;
-      $('#testcode').hidden = !r.testCode;
+      $('#sentto').textContent = r.channel === 'test' ? 'Test mode – SMS and email are not set up on the server yet.' : r.channel === 'fixed' ? 'Enter the sign-in code.' : `Code sent to ${r.sentTo}${r.channel === 'email' ? ' (email)' : ''}.`;
+      $('#testcode').hidden = !r.testCode && !r.notice;
       if (r.testCode) $('#testcode').textContent = `Your code is ${r.testCode}. Test mode lets anyone who knows your mobile number sign in – set up SMS or email before real use.`;
+      else if (r.notice) $('#testcode').textContent = `${r.notice}. Temporary: anyone who knows a registered mobile number can sign in until SMS is set up.`;
+      codeLen = r.codeLength || 6;
       $('#vf [name=code]').value = ''; $('#vf [name=code]').focus();
       let left = 30; $('#resend').disabled = true; clearInterval(timer);
       timer = setInterval(() => { left--; $('#resend').textContent = left > 0 ? `Resend in ${left} s` : 'Resend'; if (left <= 0) { $('#resend').disabled = false; clearInterval(timer); } }, 1000);
@@ -138,7 +140,7 @@ async function loginView() {
       render();
     } catch (err) { $('#lerr').textContent = err.message; } finally { b.disabled = false; }
   };
-  $('#vf [name=code]').oninput = (e) => { if (e.target.value.replace(/\D/g, '').length === 6) $('#vf').requestSubmit(); };
+  $('#vf [name=code]').oninput = (e) => { if (e.target.value.replace(/\D/g, '').length === codeLen) $('#vf').requestSubmit(); };
 }
 
 // ---------------- shell ----------------

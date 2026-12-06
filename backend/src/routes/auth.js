@@ -18,7 +18,7 @@ r.get('/regions', ah(async (_req, res) => {
 /** Public: which OTP channels are available (the login screen shows "send by email instead" only if email works). */
 r.get('/auth/otp/channels', (_req, res) => {
   const s = otpSettings();
-  res.json({ sms: s.sms, email: s.email, testMode: s.test, ttlMin: s.ttlMin });
+  res.json({ sms: s.sms, email: s.email, testMode: s.test, fixedCode: !!s.fixed, ttlMin: s.ttlMin });
 });
 
 /** Step 1: region + registered mobile number → a 6-digit code by SMS (or email). */
@@ -40,7 +40,7 @@ r.post('/auth/otp/request', limiter, ah(async (req, res) => {
   if (recent.hour >= 6) throw new HttpError(429, 'Too many codes requested. Try again in an hour.', 'otp_limit');
 
   const s = otpSettings();
-  const code = newCode();
+  const code = s.fixed ?? newCode();
   const row = (await query(
     `INSERT INTO otp_codes (user_id, code_hash, channel, sent_to, expires_at, ip)
      VALUES ($1, 'pending', 'pending', '', now() + ($2 || ' minutes')::interval, $3) RETURNING id`, [u.id, String(s.ttlMin), req.ip])).rows[0];
@@ -52,14 +52,16 @@ r.post('/auth/otp/request', limiter, ah(async (req, res) => {
     throw new HttpError(e.status || 502, e.message, 'otp_delivery');
   }
   await query('UPDATE otp_codes SET code_hash=$2, channel=$3, sent_to=$4 WHERE id=$1', [row.id, hashCode(row.id, code), d.channel, d.sentTo]);
-  res.json({ requestId: row.id, channel: d.channel, sentTo: d.sentTo, expiresInSec: s.ttlMin * 60, ...(d.testCode ? { testCode: d.testCode } : {}) });
+  res.json({ requestId: row.id, channel: d.channel, sentTo: d.sentTo, codeLength: code.length, expiresInSec: s.ttlMin * 60,
+    ...(d.testCode ? { testCode: d.testCode } : {}),
+    ...(d.channel === 'fixed' ? { notice: `SMS is not set up yet – use the temporary common code ${code}` } : {}) });
 }));
 
 /** Step 2: the code → session + access token. */
 r.post('/auth/otp/verify', limiter, ah(async (req, res) => {
   const requestId = str(req.body.requestId, { min: 10, max: 60, name: 'Request' });
   const code = String(req.body.code || '').replace(/\D/g, '');
-  if (code.length !== 6) throw new HttpError(400, 'Enter the 6-digit code', 'bad_code');
+  if (code.length < 4 || code.length > 6) throw new HttpError(400, 'Enter the code', 'bad_code');
   const client = req.body.client === 'portal' ? 'portal' : 'app';
   const out = await tx(async (c) => {
     const o = (await c.query('SELECT * FROM otp_codes WHERE id=$1 FOR UPDATE', [requestId])).rows[0];

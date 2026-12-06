@@ -97,7 +97,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _verify() async {
     final c = _code.text.replaceAll(RegExp(r'\D'), '');
-    if (c.length != 6) return setState(() => _error = 'Enter the 6-digit code');
+    if (c.length < 4) return setState(() => _error = 'Enter the code');
     setState(() {
       _busy = true;
       _error = null;
@@ -154,9 +154,17 @@ class _LoginScreenState extends State<LoginScreen> {
                     TextButton(onPressed: _busy ? null : () => _send(byEmail: true), child: const Text('Send the code to my email instead')),
                 ] else ...[
                   Text(
-                    otp['channel'] == 'test' ? 'Test mode – no SMS or email is set up on the server yet.' : 'We sent a 6-digit code to ${otp['sentTo']}${otp['channel'] == 'email' ? ' (email)' : ''}.',
+                    otp['channel'] == 'test'
+                        ? 'Test mode – no SMS or email is set up on the server yet.'
+                        : otp['channel'] == 'fixed'
+                            ? 'Enter the sign-in code.'
+                            : 'We sent a ${otp['codeLength'] ?? 6}-digit code to ${otp['sentTo']}${otp['channel'] == 'email' ? ' (email)' : ''}.',
                     textAlign: TextAlign.center,
                   ),
+                  if (otp['notice'] != null) ...[
+                    const SizedBox(height: 10),
+                    FlagBox('${otp['notice']}. Temporary: anyone who knows a registered mobile number can sign in until SMS is set up.'),
+                  ],
                   if (otp['testCode'] != null) ...[
                     const SizedBox(height: 10),
                     FlagBox('Your code is ${otp['testCode']}. Test mode lets anyone who knows your mobile number sign in – set up SMS or email before real use.'),
@@ -173,7 +181,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     style: const TextStyle(fontSize: 28, letterSpacing: 10, fontWeight: FontWeight.w700),
                     decoration: const InputDecoration(labelText: 'Sign-in code', counterText: ''),
                     onChanged: (v) {
-                      if (v.length == 6 && !_busy) _verify();
+                      if (v.length == ((otp['codeLength'] as num?)?.toInt() ?? 6) && !_busy) _verify();
                     },
                   ),
                   const SizedBox(height: 14),

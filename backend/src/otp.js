@@ -2,17 +2,22 @@
 //   1. SMS through MSG91 (needs MSG91_AUTH_KEY + MSG91_OTP_TEMPLATE_ID, a DLT-approved template)
 //   2. Email through Brevo's HTTPS API (needs BREVO_API_KEY + OTP_EMAIL_FROM) – works on hosts that block SMTP
 //   3. Test mode (OTP_TEST_MODE=true): no message is sent; the code is returned to the app and shown on screen.
-//      Only for trials before SMS/email are set up – anyone who knows a user's region and mobile can sign in.
+//   4. Temporary fixed code: while NO SMS or email service is configured, every account uses the same code
+//      (OTP_FIXED_CODE, default 1111). It switches off automatically once MSG91 or Brevo is configured.
+//      Set OTP_FIXED_CODE=off to disable it earlier. Anyone who knows a registered mobile number can sign in
+//      while it is active, so it is only a stop-gap.
 import crypto from 'node:crypto';
 import { config } from './config.js';
 
 const env = (k) => (process.env[k] || '').trim();
-export const otpSettings = () => ({
-  sms: !!(env('MSG91_AUTH_KEY') && env('MSG91_OTP_TEMPLATE_ID')),
-  email: !!(env('BREVO_API_KEY') && env('OTP_EMAIL_FROM')),
-  test: env('OTP_TEST_MODE') === 'true',
-  ttlMin: Number(process.env.OTP_TTL_MIN || 5),
-});
+export const otpSettings = () => {
+  const sms = !!(env('MSG91_AUTH_KEY') && env('MSG91_OTP_TEMPLATE_ID'));
+  const email = !!(env('BREVO_API_KEY') && env('OTP_EMAIL_FROM'));
+  const test = env('OTP_TEST_MODE') === 'true';
+  const fc = env('OTP_FIXED_CODE') || '1111';
+  const fixed = !sms && !email && !test && fc.toLowerCase() !== 'off' && /^\d{4,6}$/.test(fc) ? fc : null;
+  return { sms, email, test, fixed, ttlMin: Number(process.env.OTP_TTL_MIN || 5) };
+};
 
 export const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
 export const hashCode = (id, code) => crypto.createHmac('sha256', config.jwtSecret).update(`${id}:${code}`).digest('hex');
@@ -60,6 +65,7 @@ export async function deliver(user, code, { preferEmail = false } = {}) {
     catch (e) { errors.push(e.message); console.error('OTP email failed:', e.message); }
   }
   if (s.test) return { channel: 'test', sentTo: 'this screen (test mode)', testCode: code };
+  if (s.fixed) return { channel: 'fixed', sentTo: 'the temporary common code' };
   const err = new Error(errors.length ? 'Could not send the code right now. Try again in a minute.' : 'Sign-in codes are not set up on the server yet. Contact your administrator.');
   err.status = 503;
   throw err;
