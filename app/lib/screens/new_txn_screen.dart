@@ -8,6 +8,7 @@ import '../config.dart';
 import '../demo.dart';
 import '../edition.dart';
 import '../services/location_service.dart';
+import '../services/osm_direct.dart';
 import '../util.dart';
 import '../widgets/common.dart';
 import 'txn_screen.dart';
@@ -117,7 +118,14 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
       _placesError = null;
     });
     try {
-      final r = await Api.I.getMap('/places/nearby?lat=${p.lat}&lng=${p.lng}&radius=$_radius');
+      Json r;
+      try {
+        r = await Api.I.getMap('/places/nearby?lat=${p.lat}&lng=${p.lng}&radius=$_radius');
+      } on ApiException catch (e) {
+        if (e.isNetwork) rethrow;
+        // the server could not reach the map service – ask OpenStreetMap from the phone
+        r = {'places': await OsmDirect.nearby(p.lat, p.lng, _radius), 'attribution': '© OpenStreetMap contributors'};
+      }
       final list = (r['places'] as List).map((e) => Json.from(e as Map)).toList();
       setState(() {
         _places = list;

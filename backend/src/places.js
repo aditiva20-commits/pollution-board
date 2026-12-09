@@ -173,7 +173,8 @@ export async function reverseGeocode(lat, lng) {
   } catch (e) {
     // fallback: Photon (also OpenStreetMap data)
     console.log(`reverse geocode: ${why(e)} – trying Photon`);
-    const res = await fetch(`${PHOTON()}/reverse?lat=${lat}&lon=${lng}&lang=en`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(12000) });
+    const res = await fetch(`${PHOTON()}/reverse?lat=${lat}&lon=${lng}&lang=en`, { headers: { 'User-Agent': UA }, signal: AbortSignal.timeout(12000) })
+      .catch((e2) => { throw new Error(`Nominatim: ${why(e)}; Photon: ${why(e2)}`); });
     if (!res.ok) throw new Error(`Photon HTTP ${res.status}`);
     const f = (await res.json()).features?.[0]?.properties || {};
     j = { address: { village: f.locality || f.district || f.name, state_district: f.county || f.city, state: f.state, postcode: f.postcode },

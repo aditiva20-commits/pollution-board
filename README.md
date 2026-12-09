@@ -29,6 +29,12 @@ One code base builds two separately installable apps that share the same server 
 Each collection stores its `evidenceMode` (`video` / `photo`), chosen by the app that created it; every later step follows that mode, so either app can open any sample.
 The screen catalogue (`.github/workflows/screens.yml`) renders every screen of both apps with sample data.
 
+### Nearby establishments
+The new-collection screen lists establishments near the live GPS point. Sources, in order:
+1. **Google Places** – same places as Google Maps. Set `GOOGLE_PLACES_API_KEY` on the server (Render → Environment). Needs a Google Cloud project with billing and *Places API (New)* enabled; 5,000 nearby searches a month are free, then about US$32 per 1,000.
+2. **OpenStreetMap** (free) – public Overpass servers, tried one after another; if the server cannot reach them, the phone asks them directly. Coverage of small businesses in India is limited and the public servers are sometimes down.
+3. **Other** – the officer types the establishment.
+
 ## 1. Run the server
 
 ```bash

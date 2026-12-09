@@ -1,3 +1,4 @@
+import dns from 'node:dns';
 import { createApp } from './app.js';
 import { config } from './config.js';
 import { ensureStorage } from './storage.js';
@@ -6,6 +7,7 @@ import { cleanupUploads } from './routes/uploads.js';
 import { storageReport } from './storage_report.js';
 import { nearbyPlaces, reverseGeocode, placesSource } from './places.js';
 
+dns.setDefaultResultOrder('ipv4first'); // some map services are unreachable over IPv6 from the host
 await ensureStorage();
 await pool.query('SELECT 1');
 await cleanupUploads().catch((e) => console.error('upload cleanup', e.message));
