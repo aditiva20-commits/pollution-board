@@ -77,6 +77,7 @@ class _TxnScreenState extends State<TxnScreen> {
         onRetry: _load,
         builder: () {
           final t = _t!;
+          if (belongsToOtherApp(t)) return ListView(padding: const EdgeInsets.all(16), children: [WrongAppCard(t)]);
           final site = t['site'] as Map;
           final subs = (t['subs'] as List).cast<Map>();
           return RefreshIndicator(

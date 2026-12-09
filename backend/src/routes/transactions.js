@@ -60,6 +60,8 @@ r.get('/transactions', ah(async (req, res) => {
       OR lower(coalesce(t.owner_name,'')) LIKE $${params.length}
       OR EXISTS (SELECT 1 FROM sub_transactions x WHERE x.txn_id=t.id AND lower(x.sample_code) LIKE $${params.length}))`);
   }
+  // each app lists only its own kind of collection (video app / photo app)
+  if (req.query.mode === 'video' || req.query.mode === 'photo') { params.push(req.query.mode); where.push(`t.evidence_mode=$${params.length}`); }
   const limit = Math.min(Number(req.query.limit) || 50, 200);
   const offset = Math.max(Number(req.query.offset) || 0, 0);
   const { rows } = await query(`${listSql} ${where.length ? 'WHERE ' + where.join(' AND ') : ''}

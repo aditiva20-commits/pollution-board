@@ -85,6 +85,9 @@ class _SubScreenState extends State<SubScreen> {
 
   Widget _body() {
     final s = _s!;
+    if (belongsToOtherApp(s)) {
+      return ListView(padding: const EdgeInsets.all(16), children: [WrongAppCard(s)]);
+    }
     final me = Session.I.userId;
     final officer = s['officer'] as Map?;
     final header = SectionCard(

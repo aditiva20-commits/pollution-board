@@ -58,6 +58,7 @@ class _SampleScreenState extends State<SampleScreen> {
           onRetry: _load,
           builder: () {
             final s = _s!;
+            if (belongsToOtherApp(s)) return ListView(padding: const EdgeInsets.all(16), children: [WrongAppCard(s)]);
             return RefreshIndicator(
               onRefresh: _load,
               child: ListView(padding: const EdgeInsets.all(16), children: [

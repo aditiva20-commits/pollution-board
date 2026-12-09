@@ -284,3 +284,36 @@ class AsyncBody extends StatelessWidget {
     return builder();
   }
 }
+
+/// True when a collection/sample belongs to the other app (video vs photo).
+bool belongsToOtherApp(Map s) => (s['evidenceMode'] as String? ?? 'video') != Edition.evidenceMode;
+
+/// Shown instead of the process when a sample was created with the other app.
+class WrongAppCard extends StatelessWidget {
+  final Map s;
+  const WrongAppCard(this.s, {super.key});
+  @override
+  Widget build(BuildContext context) {
+    final video = (s['evidenceMode'] as String? ?? 'video') == 'video';
+    return Card(
+      color: Gov.saffronSoft,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(video ? Icons.videocam_off_outlined : Icons.photo_camera_outlined, color: Gov.saffron),
+            const SizedBox(width: 10),
+            Expanded(child: Text(video ? 'Video-evidence collection' : 'Photo-evidence collection',
+                style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16))),
+          ]),
+          const SizedBox(height: 8),
+          Text(video
+              ? 'This collection was created in the Pollution Board (video) app and uses video recording. '
+                  'This photo app has no video – open it in the Pollution Board app.'
+              : 'This collection was created in the Pollution Board Photo app and uses guided photos. '
+                  'Open it in the Pollution Board Photo app.'),
+        ]),
+      ),
+    );
+  }
+}

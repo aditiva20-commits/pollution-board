@@ -35,7 +35,7 @@ class _LabScreenState extends State<LabScreen> {
       _error = null;
     });
     try {
-      final r = await Api.I.getList('/samples');
+      final r = await Api.I.getList('/samples?mode=${Edition.evidenceMode}');
       if (mounted) setState(() => _recent = r);
     } catch (e) {
       if (mounted) setState(() => _error = e);

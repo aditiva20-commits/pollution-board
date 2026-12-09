@@ -48,7 +48,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
     try {
       final q = Uri.encodeQueryComponent(_q);
-      final t = await Api.I.getList('/transactions?q=$q');
+      final t = await Api.I.getList('/transactions?mode=${Edition.evidenceMode}&q=$q');
       var pa = 0;
       if (Session.I.isSupervisor) pa = (await Api.I.getList('/reprints?status=pending')).length;
       if (mounted) {

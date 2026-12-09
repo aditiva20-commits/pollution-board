@@ -100,7 +100,8 @@ r.get('/media/:id/file', ah(async (req, res) => {
 r.get('/samples', ah(async (req, res) => {
   const params = [];
   let where = `s.status='sealed'`;
-  if (req.user.role !== 'admin') { params.push(req.user.region_code); where += ` AND t.region_code=$1`; }
+  if (req.user.role !== 'admin') { params.push(req.user.region_code); where += ` AND t.region_code=$${params.length}`; }
+  if (req.query.mode === 'video' || req.query.mode === 'photo') { params.push(req.query.mode); where += ` AND t.evidence_mode=$${params.length}`; }
   const { rows } = await query(`SELECT s.id, s.sample_code, s.sealed_at, tt.name AS test_name, t.site_name, t.village, u.name AS officer,
       l.seal_condition, t.evidence_mode FROM sub_transactions s JOIN transactions t ON t.id=s.txn_id JOIN test_types tt ON tt.code=s.test_code
       JOIN users u ON u.id=s.officer_id LEFT JOIN lab_receipts l ON l.sub_id=s.id
