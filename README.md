@@ -14,6 +14,21 @@ pollution-board/
 └── .github/workflows/build.yml   builds APK, iPhone app, Windows app + runs backend tests
 ```
 
+## Two apps: video evidence and photo evidence
+
+One code base builds two separately installable apps that share the same server and database:
+
+| | **Pollution Board** (video) | **Pollution Board Photo** (photo only) |
+|---|---|---|
+| Build | `flutter build apk` | `flutter build apk --dart-define=EDITION=photo` (run `EDITION=photo python tool/configure_platforms.py` first for its own name and app id) |
+| Evidence at the sample point | up to 15 photos + one continuous 1080p sealing video, labels printed while recording | 7 guided photos in a fixed order: site · collection · closed container · sealed packet (seal number visible) · label H · label V · witness |
+| Order of events | visible in the video | proven by the server: photos of the open sample are refused after printing; label photos are accepted only after that label was printed |
+| Extra safeguards | lab video compared side by side with the collection video | numbered tamper-evident seal; witness name + photo; lab types the seal number without seeing it (mismatch = damaged/tampered) |
+| Data per sample | ≈ 250–300 MB | ≈ 15–30 MB |
+
+Each collection stores its `evidenceMode` (`video` / `photo`), chosen by the app that created it; every later step follows that mode, so either app can open any sample.
+The screen catalogue (`.github/workflows/screens.yml`) renders every screen of both apps with sample data.
+
 ## 1. Run the server
 
 ```bash
