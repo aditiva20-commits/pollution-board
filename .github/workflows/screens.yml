@@ -4,6 +4,8 @@ name: Screen catalogue
 
 on:
   workflow_dispatch:
+  push:
+    branches: [photo-edition]
 
 env:
   FLUTTER_VERSION: '3.29.3'
