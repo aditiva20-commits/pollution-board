@@ -29,11 +29,11 @@ class Evidence {
   }
 
   /// Stamps a photo and saves it as JPEG. Returns the new file path.
-  static Future<String> stampPhoto(Uint8List bytes, List<String> lines, String name, {int maxBytes = 3 * 1024 * 1024}) async {
+  static Future<String> stampPhoto(Uint8List bytes, List<String> lines, String name, {int maxBytes = 3 * 1024 * 1024, int maxSide = 4032}) async {
     final codec = await ui.instantiateImageCodec(bytes);
     final src = (await codec.getNextFrame()).image;
-    // Full camera resolution up to 12 MP (4032 px); the JPEG is then kept under the 3 MB limit.
-    final double scale = (4032 / (src.width > src.height ? src.width : src.height)).clamp(0.1, 1.0).toDouble();
+    // Camera resolution up to maxSide (4032 px ≈ 12 MP; guided photos use 2560 px ≈ 5 MP); the JPEG is then kept under the size limit.
+    final double scale = (maxSide / (src.width > src.height ? src.width : src.height)).clamp(0.1, 1.0).toDouble();
     final w = (src.width * scale).round(), h = (src.height * scale).round();
     final rec = ui.PictureRecorder();
     final c = Canvas(rec);
@@ -70,8 +70,11 @@ class _Raw {
 Uint8List _encodeJpg(_Raw r) {
   var im = img.Image.fromBytes(width: r.w, height: r.h, bytes: r.rgba.buffer, numChannels: 4, order: img.ChannelOrder.rgba);
   final limit = (r.maxBytes * 0.97).floor(); // margin under the server's limit
+  // Each encode of a large photo takes seconds on a phone, so start with a quality that usually fits first time.
+  final mp = r.w * r.h / 1e6;
+  final steps = mp > 8 ? const [82, 70, 60] : const [88, 76, 64];
   while (true) {
-    for (final q in const [92, 85, 78, 70, 60]) {
+    for (final q in steps) {
       final out = img.encodeJpg(im, quality: q);
       if (out.length <= limit) return out;
     }

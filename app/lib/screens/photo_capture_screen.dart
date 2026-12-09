@@ -31,6 +31,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
   CameraController? _cam;
   String? _error;
   bool _busy = false;
+  String? _stage; // what the app is doing after the shutter
   GeoFix? _fix;
   String _gpsText = 'Reading GPS…';
 
@@ -93,18 +94,23 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
   Future<void> _snap() async {
     final c = _cam;
     if (c == null || !c.value.isInitialized || c.value.isTakingPicture) return;
-    setState(() => _busy = true);
+    setState(() {
+      _busy = true;
+      _stage = 'Taking photo…';
+    });
     final s = widget.sub;
     final subId = s['id'] as String;
     try {
       final pic = await c.takePicture();
       final bytes = await pic.readAsBytes();
       final now = DateTime.now();
+      if (mounted) setState(() => _stage = 'Stamping GPS and time…');
       final path = await Evidence.stampPhoto(bytes, [
         '${s['sampleCode']} · ${widget.title}',
         _fix != null ? 'GPS ${_fix!.lat.toStringAsFixed(6)}, ${_fix!.lng.toStringAsFixed(6)} ±${_fix!.accuracy.round()} m' : 'GPS unavailable',
         '${fmtDate(now)}:${now.second.toString().padLeft(2, '0')} · ${Session.I.name} (${Session.I.user?['empCode']})',
-      ], '${widget.stage}_${subId}_${now.millisecondsSinceEpoch}.jpg');
+      ], '${widget.stage}_${subId}_${now.millisecondsSinceEpoch}.jpg', maxSide: 2560);
+      if (mounted) setState(() => _stage = 'Uploading…');
       try {
         await File(pic.path).delete();
       } catch (_) {}
@@ -125,7 +131,12 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
     } catch (e) {
       if (mounted) showMsg(context, e, error: true);
     } finally {
-      if (mounted) setState(() => _busy = false);
+      if (mounted) {
+        setState(() {
+          _busy = false;
+          _stage = null;
+        });
+      }
     }
   }
 
@@ -213,7 +224,8 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
                 ),
               ),
               const SizedBox(height: 6),
-              const Text('Taken in-app only · stamped · fingerprinted', style: TextStyle(color: Colors.white60, fontSize: 11.5)),
+              Text(_stage ?? 'Taken in-app only · stamped · fingerprinted',
+                  style: TextStyle(color: _stage != null ? const Color(0xFFFFB27A) : Colors.white60, fontSize: _stage != null ? 14 : 11.5, fontWeight: _stage != null ? FontWeight.w700 : FontWeight.w400)),
             ]),
           ),
         ]),
