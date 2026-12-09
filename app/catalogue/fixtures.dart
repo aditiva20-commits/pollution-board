@@ -115,7 +115,7 @@ J sample(String state, {J? user}) {
       final upto = state == 'photos_partial' ? 2 : state == 'photos' ? 4 : state == 'sealing' ? 5 : 7;
       for (var i = 0; i < upto; i++) m.add(media('photo', 8 + i * 2, stage: stages[i], dist: [6, 4, 5, 7, 5, 6, 9][i]));
     } else {
-      final n = state == 'photos_partial' ? 2 : 4;
+      final n = state == 'photos_partial' ? 1 : 4;
       for (var i = 0; i < n; i++) m.add(media('photo', 8 + i * 2));
       if (sealed) m.add(media('video', 18, durationMs: 534000, offsetMs: 0));
     }

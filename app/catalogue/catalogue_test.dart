@@ -70,6 +70,10 @@ Future<void> loadFonts() async {
     roboto.addFont(Future.value(ByteData.sublistView(f.readAsBytesSync())));
   }
   await roboto.load();
+  final mono = File('catalogue/fonts/DejaVuSansMono.ttf');
+  if (mono.existsSync()) {
+    await (FontLoader('monospace')..addFont(Future.value(ByteData.sublistView(mono.readAsBytesSync())))).load();
+  }
   final icons = File('catalogue/fonts/MaterialIcons-Regular.otf');
   if (icons.existsSync()) {
     await (FontLoader('MaterialIcons')..addFont(Future.value(ByteData.sublistView(icons.readAsBytesSync())))).load();

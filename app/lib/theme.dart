@@ -29,16 +29,19 @@ class Gov {
       error: red,
     );
     final radius = BorderRadius.circular(12);
+    // Start from the platform typography so every style keeps the platform font family.
+    final base = ThemeData(useMaterial3: true, colorScheme: scheme).textTheme;
+    final label = base.labelLarge!;
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
       scaffoldBackgroundColor: dark ? const Color(0xFF0E121B) : page,
-      appBarTheme: const AppBarTheme(
+      appBarTheme: AppBarTheme(
         backgroundColor: navy,
         foregroundColor: Colors.white,
         elevation: 0,
         scrolledUnderElevation: 0,
-        titleTextStyle: TextStyle(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: 0.2),
+        titleTextStyle: base.titleLarge!.copyWith(fontSize: 18, fontWeight: FontWeight.w700, color: Colors.white, letterSpacing: 0.2),
       ),
       cardTheme: CardTheme(
         color: dark ? const Color(0xFF151A26) : Colors.white,
@@ -60,7 +63,7 @@ class Gov {
           foregroundColor: Colors.white,
           minimumSize: const Size(64, 50),
           shape: RoundedRectangleBorder(borderRadius: radius),
-          textStyle: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5, letterSpacing: 0.2),
+          textStyle: label.copyWith(fontWeight: FontWeight.w700, fontSize: 15.5, letterSpacing: 0.2),
         ),
       ),
       outlinedButtonTheme: OutlinedButtonThemeData(
@@ -69,10 +72,10 @@ class Gov {
           minimumSize: const Size(64, 50),
           side: BorderSide(color: dark ? const Color(0xFF3A4766) : navy, width: 1.3),
           shape: RoundedRectangleBorder(borderRadius: radius),
-          textStyle: const TextStyle(fontWeight: FontWeight.w700),
+          textStyle: label.copyWith(fontWeight: FontWeight.w700),
         ),
       ),
-      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: dark ? const Color(0xFFB8C6FF) : navy, textStyle: const TextStyle(fontWeight: FontWeight.w600))),
+      textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: dark ? const Color(0xFFB8C6FF) : navy, textStyle: label.copyWith(fontWeight: FontWeight.w600))),
       floatingActionButtonTheme: const FloatingActionButtonThemeData(backgroundColor: saffron, foregroundColor: Colors.white),
       chipTheme: ChipThemeData(shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)), side: const BorderSide(color: line)),
       dividerTheme: const DividerThemeData(color: line, space: 24),

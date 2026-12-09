@@ -26,14 +26,17 @@ jobs:
           mkdir -p catalogue/fonts
           cp "$FLUTTER_ROOT"/bin/cache/artifacts/material_fonts/Roboto-*.ttf catalogue/fonts/ || true
           cp "$FLUTTER_ROOT"/bin/cache/artifacts/material_fonts/MaterialIcons-Regular.otf catalogue/fonts/ || true
+          cp /usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf catalogue/fonts/ || true
           ls catalogue/fonts
       - name: Analyze
         run: flutter analyze --no-fatal-infos --no-fatal-warnings lib catalogue || true
       - name: Video app screens
         run: flutter test --update-goldens catalogue/catalogue_test.dart
+        env: { TZ: Asia/Kolkata }
         continue-on-error: true
       - name: Photo app screens
         run: flutter test --update-goldens --dart-define=EDITION=photo catalogue/catalogue_test.dart
+        env: { TZ: Asia/Kolkata }
         continue-on-error: true
       - uses: actions/upload-artifact@v4
         with: { name: screens, path: app/catalogue/goldens/ }
