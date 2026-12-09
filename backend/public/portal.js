@@ -381,7 +381,7 @@ async function sampleView(code) {
         <dl class="kv" style="margin-top:14px">
           <dt>Collected by</dt><dd>${s.officer ? `${esc(s.officer.name)} (${esc(s.officer.empCode)})` : '—'}</dd>
           <dt>Purpose</dt><dd>${esc(s.site.purpose)}</dd>
-          <dt>Establishment</dt><dd>${esc(s.site.name)}${s.site.category ? ` · ${esc(s.site.category)}` : ''}${s.site.placeSource ? ` <span class="muted small">(${s.site.placeSource === 'osm' ? 'picked from nearby places' : 'typed by officer'})</span>` : ''}</dd>
+          <dt>Establishment</dt><dd>${esc(s.site.name)}${s.site.category ? ` · ${esc(s.site.category)}` : ''}${s.site.placeSource ? ` <span class="muted small">(${s.site.placeSource !== 'manual' ? 'picked from nearby places' : 'typed by officer'})</span>` : ''}</dd>
           <dt>Site location</dt><dd>${s.site.gps ? `${s.site.gps.lat.toFixed(6)}, ${s.site.gps.lng.toFixed(6)}${s.site.gps.accuracy != null ? ` ±${Math.round(s.site.gps.accuracy)} m` : ''} · <a href="https://www.google.com/maps?q=${s.site.gps.lat},${s.site.gps.lng}" target="_blank" rel="noopener">map</a>` : '—'}</dd>
           <dt>Owner / contact</dt><dd>${esc([s.site.owner, s.site.ownerMobile].filter(Boolean).join(' · ') || '—')}</dd>
           <dt>Sample point</dt><dd>${s.gps ? `${s.gps.lat.toFixed(6)}, ${s.gps.lng.toFixed(6)} ±${Math.round(s.gps.accuracy)} m · <a href="https://www.google.com/maps?q=${s.gps.lat},${s.gps.lng}" target="_blank" rel="noopener">map</a>` : '—'}</dd>

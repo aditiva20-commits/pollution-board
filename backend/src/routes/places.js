@@ -10,7 +10,8 @@ r.get('/places/nearby', ah(async (req, res) => {
   const { lat, lng } = point(req.query);
   try {
     const places = await nearbyPlaces(lat, lng, Number(req.query.radius) || 800);
-    res.json({ places, attribution });
+    const google = places.some((p) => p.ref.startsWith('google:'));
+    res.json({ places, source: google ? 'google' : 'osm', attribution: google ? 'Google Maps' : attribution });
   } catch (e) {
     console.error('nearby places:', e.message);
     throw new HttpError(503, 'Nearby places are unavailable right now – choose "Other" and type the establishment', 'places_unavailable');

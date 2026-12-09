@@ -91,10 +91,11 @@ r.post('/transactions', requireRole('officer', 'supervisor'), ah(async (req, res
   const gps = { lat: num(g.lat, { min: -90, max: 90, name: 'Latitude' }), lng: num(g.lng, { min: -180, max: 180, name: 'Longitude' }),
     accuracy: g.accuracy == null ? null : num(g.accuracy, { min: 0, max: 100000, name: 'Accuracy' }), mocked: !!g.mocked };
   const pl = b.place || {};
-  const placeSource = pl.source === 'osm' ? 'osm' : 'manual';
-  const placeRef = placeSource === 'osm' ? str(pl.ref, { max: 60, name: 'Place' }) || null : null;
+  const picked = pl.source === 'osm' || pl.source === 'google';
+  const placeRef = picked ? str(pl.ref, { max: 120, name: 'Place' }) || null : null;
+  const placeSource = !picked ? 'manual' : String(placeRef || '').startsWith('google:') ? 'google' : 'osm';
   const placeCategory = str(pl.category, { max: 80, name: 'Category' }) || null;
-  const placeDist = pl.distanceM == null || placeSource !== 'osm' ? null : num(pl.distanceM, { min: 0, max: 100000, name: 'Distance' });
+  const placeDist = pl.distanceM == null || placeSource === 'manual' ? null : num(pl.distanceM, { min: 0, max: 100000, name: 'Distance' });
   const mode = b.evidenceMode === 'photo' ? 'photo' : 'video';
   const tests = Array.isArray(b.tests) ? [...new Set(b.tests.map(String))] : [];
   if (!tests.length) throw bad('Choose at least one test');
