@@ -5,6 +5,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../api.dart';
 import '../demo.dart';
+import '../edition.dart';
 import '../util.dart';
 import '../widgets/common.dart';
 import 'sample_detail.dart';
