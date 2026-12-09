@@ -28,7 +28,9 @@ class Api {
   static final Api I = Api._();
 
   final _store = const FlutterSecureStorage();
-  final _client = http.Client();
+  /// Replaceable for the automated screen catalogue (a fake server).
+  http.Client _client = http.Client();
+  set client(http.Client c) => _client = c;
   String baseUrl = AppConfig.defaultApiBase;
   String? token;
   void Function()? onUnauthorized;

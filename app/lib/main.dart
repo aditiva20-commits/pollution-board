@@ -5,6 +5,7 @@ import 'screens/home_screen.dart';
 import 'screens/login_screen.dart';
 import 'services/pending_uploads.dart';
 import 'session.dart';
+import 'theme.dart';
 
 final navigatorKey = GlobalKey<NavigatorState>();
 
@@ -18,28 +19,15 @@ Future<void> main() async {
 class PollutionBoardApp extends StatelessWidget {
   const PollutionBoardApp({super.key});
 
-  static const seed = Color(0xFF0B6E4F); // board green
-
-  ThemeData _theme(Brightness b) {
-    final scheme = ColorScheme.fromSeed(seedColor: seed, brightness: b);
-    return ThemeData(
-      useMaterial3: true,
-      colorScheme: scheme,
-      appBarTheme: AppBarTheme(backgroundColor: scheme.primary, foregroundColor: scheme.onPrimary),
-      inputDecorationTheme: const InputDecorationTheme(border: OutlineInputBorder()),
-      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 48))),
-      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size(64, 48))),
-    );
-  }
-
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
       title: AppConfig.appName,
       navigatorKey: navigatorKey,
       debugShowCheckedModeBanner: false,
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
+      theme: Gov.theme(Brightness.light),
+      darkTheme: Gov.theme(Brightness.dark),
+      themeMode: ThemeMode.light,
       home: ListenableBuilder(
         listenable: Session.I,
         builder: (context, _) {

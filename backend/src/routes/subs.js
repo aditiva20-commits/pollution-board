@@ -9,6 +9,7 @@ import { requireRole } from '../auth.js';
 import { appendEvent, getSubRow, subDetail, evidence, sealPayload } from '../custody.js';
 import { tmpDir } from '../storage.js';
 import { acceptFile } from '../media.js';
+import { isPhotoMode, stagePhotos, STAGES, checkPhotoSeal } from '../photo.js';
 
 const r = Router();
 const upload = multer({ dest: tmpDir(), limits: { fileSize: config.maxUploadMb * 1024 * 1024, files: 1 } });
@@ -146,7 +147,11 @@ r.post('/subs/:id/prints', ah(async (req, res) => {
       mustOwn(s, req.user);
       const ev = await evidence(s.id, c);
       if (s.gps_lat == null) throw conflict('Capture GPS first', 'bad_state');
-      if (ev.photos.length < config.minPhotos) throw conflict(`Take at least ${config.minPhotos} photos first`, 'bad_state');
+      if (isPhotoMode(s)) {
+        const st = stagePhotos(ev.photos);
+        const miss = STAGES.filter((x) => x.phase === 'before' && !st[x.key]);
+        if (miss.length) throw conflict(`Photograph first: ${miss.map((x) => x.label).join(', ')}`, 'bad_state');
+      } else if (ev.photos.length < config.minPhotos) throw conflict(`Take at least ${config.minPhotos} photos first`, 'bad_state');
     }
     let row;
     try {
@@ -196,8 +201,11 @@ r.post('/subs/:id/seal', ah(async (req, res) => {
     const ev = await evidence(s.id, c);
     if (!s.fields || !Object.keys(s.fields).length) throw conflict('Sample details missing', 'incomplete');
     if (s.gps_lat == null) throw conflict('GPS missing', 'incomplete');
-    if (ev.photos.length < config.minPhotos) throw conflict(`At least ${config.minPhotos} photos required`, 'incomplete');
-    if (!ev.videos.length) throw conflict('Upload the sealing video first', 'incomplete');
+    const photoMode = isPhotoMode(s);
+    if (!photoMode) {
+      if (ev.photos.length < config.minPhotos) throw conflict(`At least ${config.minPhotos} photos required`, 'incomplete');
+      if (!ev.videos.length) throw conflict('Upload the sealing video first', 'incomplete');
+    }
     const copies = ev.originalPrints.map((p) => p.copy);
     if (!copies.includes('H') || !copies.includes('V')) throw conflict('Both labels H and V must be printed', 'incomplete');
     // A reprint asked for during this sealing video must be approved and printed before the sample can be sealed.
@@ -205,27 +213,33 @@ r.post('/subs/:id/seal', ah(async (req, res) => {
         WHERE p.reprint_id = r.id AND p.status = 'sent'), '{}') AS printed
       FROM reprint_requests r WHERE r.sub_id = $1 AND r.status IN ('pending','approved') ORDER BY r.seq_no`, [s.id])).rows;
     for (const rp of openReprints) {
-      if (rp.status === 'pending') throw conflict(`Reprint #${rp.seq_no} is waiting for supervisor approval. Keep recording and print it once approved.`, 'reprint_pending');
+      if (rp.status === 'pending') throw conflict(photoMode ? `Reprint #${rp.seq_no} is waiting for supervisor approval. Print it once approved, then photograph the new label.`
+        : `Reprint #${rp.seq_no} is waiting for supervisor approval. Keep recording and print it once approved.`, 'reprint_pending');
       if (!rp.copies.every((x) => rp.printed.includes(x))) throw conflict(`Print the approved reprint #${rp.seq_no} (label ${rp.copies.join(' + ')}) before sealing.`, 'reprint_not_printed');
     }
-    const checklist = {};
-    for (const k of SEAL_CHECKS) { if (req.body.checklist?.[k] !== true) throw conflict('Complete the sealing checklist', 'incomplete'); checklist[k] = true; }
+    let checklist = {}, extra = { sealNo: null, witness: null };
+    if (photoMode) {
+      const p = checkPhotoSeal(s, ev, req.body);
+      checklist = p.checklist; extra = { sealNo: p.sealNo, witness: p.witness };
+    } else {
+      for (const k of SEAL_CHECKS) { if (req.body.checklist?.[k] !== true) throw conflict('Complete the sealing checklist', 'incomplete'); checklist[k] = true; }
+    }
     let vg = null, d = null;
     if (req.body.videoGps && req.body.videoGps.lat != null) {
       vg = { lat: num(req.body.videoGps.lat, { min: -90, max: 90 }), lng: num(req.body.videoGps.lng, { min: -180, max: 180 }), accuracy: Number(req.body.videoGps.accuracy) || null };
       d = distanceM(vg, { lat: s.gps_lat, lng: s.gps_lng });
     }
     const sealedAt = new Date();
-    const payload = sealPayload({ ...s, checklist, sealed_at: sealedAt }, ev.photos, ev.videos, ev.originalPrints);
+    const payload = sealPayload({ ...s, checklist, sealed_at: sealedAt, seal_no: extra.sealNo, witness: extra.witness }, ev.photos, ev.videos, ev.originalPrints);
     const hash = sha256(payload);
     await c.query(`UPDATE sub_transactions SET status='sealed', step=5, checklist=$2, sealed_at=$3, seal_hash=$4,
-      video_gps_lat=$5, video_gps_lng=$6, video_gps_accuracy=$7, video_distance_m=$8 WHERE id=$1`,
-    [s.id, checklist, sealedAt, hash, vg?.lat ?? null, vg?.lng ?? null, vg?.accuracy ?? null, d]);
+      video_gps_lat=$5, video_gps_lng=$6, video_gps_accuracy=$7, video_distance_m=$8, seal_no=$9, witness=$10 WHERE id=$1`,
+    [s.id, checklist, sealedAt, hash, vg?.lat ?? null, vg?.lng ?? null, vg?.accuracy ?? null, d, extra.sealNo, extra.witness]);
     for (const rp of openReprints) {
       await c.query(`UPDATE reprint_requests SET status='printed', completed_at=now() WHERE id=$1`, [rp.id]);
-      await appendEvent(c, s.id, req.user.id, 'reprint_completed', `Reprint #${rp.seq_no} printed and applied during the sealing video`);
+      await appendEvent(c, s.id, req.user.id, 'reprint_completed', `Reprint #${rp.seq_no} printed and applied ${photoMode ? 'before sealing (label photo re-taken)' : 'during the sealing video'}`);
     }
-    await appendEvent(c, s.id, req.user.id, 'sealed', `SAMPLE SEALED · seal hash ${hash.slice(0, 16)}…${d != null ? ` · video ${Math.round(d)} m from point` : ''}`, { data: { sealHash: hash } });
+    await appendEvent(c, s.id, req.user.id, 'sealed', `SAMPLE SEALED · seal hash ${hash.slice(0, 16)}…${extra.sealNo ? ` · seal no. ${extra.sealNo} · witness ${extra.witness.name}` : ''}${d != null ? ` · ${photoMode ? 'device' : 'video'} ${Math.round(d)} m from point` : ''}`, { data: { sealHash: hash } });
   });
   res.json(await subDetail(await getSubRow('s.id', req.params.id, req.user)));
 }));

@@ -6,7 +6,9 @@ import 'package:url_launcher/url_launcher.dart';
 import 'package:video_player/video_player.dart';
 
 import '../api.dart';
+import '../demo.dart';
 import '../util.dart';
+import '../widgets/common.dart';
 
 /// Plays the sealing video and the lab receiving video side by side (stacked on phones) with one set of
 /// controls, so the seal and both labels can be compared at collection and on arrival. Each video's
@@ -39,7 +41,7 @@ class _VideoScreenState extends State<VideoScreen> {
     ..sort((a, b) => (a['videoOffsetMs'] as num).compareTo(b['videoOffsetMs'] as num));
   bool _opening = false;
 
-  bool get _inline => Platform.isAndroid || Platform.isIOS;
+  bool get _inline => Demo.on || Platform.isAndroid || Platform.isIOS;
   List<_Side> get _shown => _sides.take(2).toList();
 
   @override
@@ -61,6 +63,7 @@ class _VideoScreenState extends State<VideoScreen> {
   }
 
   Future<void> _load(_Side s, int i) async {
+    if (Demo.on) return;
     final old = s.c;
     setState(() {
       s.index = i;
@@ -156,7 +159,9 @@ class _VideoScreenState extends State<VideoScreen> {
           aspectRatio: c != null && c.value.isInitialized ? c.value.aspectRatio : 9 / 16,
           child: Container(
             color: Colors.black,
-            child: c != null && c.value.isInitialized
+            child: Demo.on
+                ? Stack(fit: StackFit.expand, children: [DemoScene(seed: s.videos.length * 7 + s.index + (identical(s, _sides.first) ? 3 : 11)), const Center(child: Icon(Icons.play_circle_fill, color: Colors.white70, size: 56))])
+                : c != null && c.value.isInitialized
                 ? Stack(alignment: Alignment.bottomCenter, children: [VideoPlayer(c), VideoProgressIndicator(c, allowScrubbing: true)])
                 : Center(child: s.error != null ? Text(s.error!, style: const TextStyle(color: Colors.white)) : const CircularProgressIndicator()),
           ),
@@ -182,7 +187,7 @@ class _VideoScreenState extends State<VideoScreen> {
     final total = _longest;
     final pos = _pos;
     return Scaffold(
-      appBar: AppBar(title: Text('Videos · ${widget.sub['sampleCode']}')),
+      appBar: PbBar(title: Text('Videos · ${widget.sub['sampleCode']}')),
       body: _sides.isEmpty
           ? const Center(child: Text('No video uploaded.'))
           : ListView(padding: const EdgeInsets.all(12), children: [

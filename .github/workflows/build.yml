@@ -55,8 +55,13 @@ jobs:
       - run: flutter test
       - run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }}
       - run: cp build/app/outputs/flutter-apk/app-release.apk PollutionBoard.apk
+      - name: Photo edition (separate app, installs next to the video app)
+        run: |
+          EDITION=photo python tool/configure_platforms.py
+          flutter build apk --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }} --dart-define=EDITION=photo
+          cp build/app/outputs/flutter-apk/app-release.apk PollutionBoard-Photo.apk
       - uses: actions/upload-artifact@v4
-        with: { name: PollutionBoard-android-apk, path: app/PollutionBoard.apk }
+        with: { name: PollutionBoard-android-apk, path: 'app/PollutionBoard*.apk' }
 
   ios:
     runs-on: macos-latest
@@ -98,8 +103,16 @@ jobs:
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
       - run: flutter build windows --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }}
+      - run: cp -r build/windows/x64/runner/Release ../win-video
+      - name: Photo edition
+        run: |
+          EDITION=photo python tool/configure_platforms.py
+          flutter build windows --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }} --dart-define=EDITION=photo
+          cp -r build/windows/x64/runner/Release ../win-photo
       - uses: actions/upload-artifact@v4
-        with: { name: PollutionBoard-windows, path: app/build/windows/x64/runner/Release/ }
+        with: { name: PollutionBoard-windows, path: win-video/ }
+      - uses: actions/upload-artifact@v4
+        with: { name: PollutionBoard-Photo-windows, path: win-photo/ }
 
   # Publishes the Android APK and the Windows app as a GitHub Release with direct download links.
   release:
@@ -113,16 +126,25 @@ jobs:
         with: { name: PollutionBoard-android-apk, path: out }
       - uses: actions/download-artifact@v4
         with: { name: PollutionBoard-windows, path: win }
-      - run: cd win && zip -qr ../out/PollutionBoard-Windows.zip .
+      - uses: actions/download-artifact@v4
+        with: { name: PollutionBoard-Photo-windows, path: winp }
+      - run: |
+          cd win && zip -qr ../out/PollutionBoard-Windows.zip . && cd ..
+          cd winp && zip -qr ../out/PollutionBoard-Photo-Windows.zip .
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Pollution Board 1.0.${{ github.run_number }}
           make_latest: 'true'
           body: |
-            **Android:** download `PollutionBoard.apk`, open it on the phone and allow "Install unknown apps" when asked.
-            **Windows:** download `PollutionBoard-Windows.zip`, unzip it and run `pollution_board.exe` (keep the folder together).
+            Two apps, same server – both can be installed on one phone:
+            • **Pollution Board** (video evidence): `PollutionBoard.apk` · Windows: `PollutionBoard-Windows.zip`
+            • **Pollution Board Photo** (photo evidence, no video): `PollutionBoard-Photo.apk` · Windows: `PollutionBoard-Photo-Windows.zip`
+            **Android:** open the APK on the phone and allow "Install unknown apps" when asked.
+            **Windows:** unzip and run `pollution_board.exe` (keep the folder together).
             Server: ${{ env.API_BASE }}
           files: |
             out/PollutionBoard.apk
+            out/PollutionBoard-Photo.apk
             out/PollutionBoard-Windows.zip
+            out/PollutionBoard-Photo-Windows.zip

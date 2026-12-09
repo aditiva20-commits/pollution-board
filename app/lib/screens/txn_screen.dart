@@ -70,7 +70,7 @@ class _TxnScreenState extends State<TxnScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_t?['txnNo'] as String? ?? 'Collection')),
+      appBar: PbBar(title: Text(_t?['txnNo'] as String? ?? 'Collection')),
       body: AsyncBody(
         loading: _loading,
         error: _error,

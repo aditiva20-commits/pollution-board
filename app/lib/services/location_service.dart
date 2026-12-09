@@ -1,5 +1,7 @@
 import 'package:geolocator/geolocator.dart';
 
+import '../demo.dart';
+
 class GeoFix {
   final double lat, lng, accuracy;
   final DateTime at;
@@ -12,6 +14,7 @@ class GeoFix {
 class LocationService {
   /// Reads a fresh, high-accuracy fix from the device. Never accepts typed coordinates.
   static Future<GeoFix> current({Duration timeout = const Duration(seconds: 30)}) async {
+    if (Demo.on) return GeoFix(26.871153, 80.930214, 4.8, DateTime.now(), false);
     if (!await Geolocator.isLocationServiceEnabled()) {
       throw Exception('Location is turned off. Turn on GPS / Location and try again.');
     }

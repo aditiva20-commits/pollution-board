@@ -7,6 +7,7 @@ import '../session.dart';
 import '../util.dart';
 import '../widgets/common.dart';
 import 'sample_detail.dart';
+import 'photo_steps.dart';
 import 'steps.dart';
 
 /// One sub-transaction (one test sample): the 4-step collection wizard, or the sealed record.
@@ -60,9 +61,15 @@ class _SubScreenState extends State<SubScreen> {
     }
   }
 
+  bool get _photoMode => _s?['evidenceMode'] == 'photo';
+
   int _autoStep(Json s) {
     if ((s['fields'] as Map).isEmpty) return 1;
     if (s['gps'] == null) return 2;
+    if (_photoMode) {
+      final m = stagePhotoMap(s);
+      return labelsIssued(s) || beforeStages.every((st) => m[st.key] != null) ? 4 : 3;
+    }
     final photos = (s['media'] as List).where((m) => m['kind'] == 'photo').length;
     if (photos < AppConfig.minPhotos) return 3;
     return 4;
@@ -71,7 +78,7 @@ class _SubScreenState extends State<SubScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_s?['sampleCode'] as String? ?? 'Sample')),
+      appBar: PbBar(title: Text(_s?['sampleCode'] as String? ?? 'Sample')),
       body: AsyncBody(loading: _loading, error: _error, onRetry: _load, builder: _body),
     );
   }
@@ -87,6 +94,8 @@ class _SubScreenState extends State<SubScreen> {
         Text('${s['testName']} sample', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
         const SizedBox(height: 6),
         Row(children: [Expanded(child: Text(s['sampleCode'] as String, style: const TextStyle(fontWeight: FontWeight.w700))), StatusChip.forSub(s)]),
+        const SizedBox(height: 8),
+        ModeBadge(s['evidenceMode'] as String?),
       ]),
     );
     final pendingBanner = ListenableBuilder(
@@ -154,7 +163,7 @@ class _SubScreenState extends State<SubScreen> {
 
     final auto = _autoStep(s);
     final step = (_viewStep ?? auto).clamp(1, auto);
-    const names = ['Details', 'Location', 'Photos', 'Video & seal'];
+    final names = _photoMode ? const ['Details', 'Location', 'Photos', 'Print & seal'] : const ['Details', 'Location', 'Photos', 'Video & seal'];
     return ListView(padding: const EdgeInsets.all(16), children: [
       header,
       pendingBanner,
@@ -167,7 +176,7 @@ class _SubScreenState extends State<SubScreen> {
                 margin: const EdgeInsets.symmetric(horizontal: 2),
                 padding: const EdgeInsets.only(top: 8, bottom: 6),
                 decoration: BoxDecoration(
-                  border: Border(top: BorderSide(width: 4, color: i + 1 == step ? Theme.of(context).colorScheme.primary : i + 1 < auto ? Colors.green : Colors.grey.shade400)),
+                  border: Border(top: BorderSide(width: 4, color: i + 1 == step ? const Color(0xFFF26A1B) : i + 1 < auto ? const Color(0xFF12803A) : Colors.grey.shade400)),
                 ),
                 child: Text('${i + 1}. ${names[i]}', textAlign: TextAlign.center, style: TextStyle(fontSize: 12, fontWeight: i + 1 == step ? FontWeight.w800 : FontWeight.w500)),
               ),
@@ -181,7 +190,9 @@ class _SubScreenState extends State<SubScreen> {
             if (mounted) Navigator.pop(context);
           }),
         2 => LocationStep(sub: s, onSaved: (n) => _update(n), onBack: () => setState(() => _viewStep = 1)),
+        3 when _photoMode => StagePhotosStep(sub: s, reload: _load, onNext: () => setState(() => _viewStep = 4), onBack: () => setState(() => _viewStep = 2)),
         3 => PhotosStep(sub: s, onChanged: (n) => _update(n, step: 3), onNext: () => setState(() => _viewStep = 4), onBack: () => setState(() => _viewStep = 2)),
+        _ when _photoMode => PhotoSealStep(sub: s, reload: _load, onSealed: (n) => _update(n), onBack: () => setState(() => _viewStep = 3)),
         _ => VideoStep(sub: s, onDone: _load, onBack: () => setState(() => _viewStep = 3)),
       },
     ]);

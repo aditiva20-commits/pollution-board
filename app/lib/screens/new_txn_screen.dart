@@ -5,6 +5,8 @@ import 'package:geolocator/geolocator.dart';
 
 import '../api.dart';
 import '../config.dart';
+import '../demo.dart';
+import '../edition.dart';
 import '../services/location_service.dart';
 import '../util.dart';
 import '../widgets/common.dart';
@@ -91,6 +93,7 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
     try {
       final first = await LocationService.current(timeout: const Duration(seconds: 25)); // also asks for permission
       _onFix(_Fix(first.lat, first.lng, first.accuracy, first.at, first.mocked));
+      if (Demo.on) return;
       _gpsSub = Geolocator.getPositionStream(locationSettings: const LocationSettings(accuracy: LocationAccuracy.best, distanceFilter: 3))
           .listen((p) => _onFix(_Fix.of(p)), onError: (Object e) => setState(() => _gpsError = e.toString()));
     } catch (e) {
@@ -180,6 +183,7 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
       final t = Json.from(await Api.I.post('/transactions', {
         for (final e in _c.entries) e.key: e.value.text.trim(),
         'purpose': _purpose,
+        'evidenceMode': Edition.evidenceMode,
         'tests': _selected.toList(),
         'siteGps': {'lat': fix.lat, 'lng': fix.lng, 'accuracy': fix.acc, 'mocked': fix.mocked},
         'place': p == null
@@ -298,7 +302,7 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('New sample collection')),
+      appBar: PbBar(title: const Text('New sample collection')),
       body: AsyncBody(
         loading: _loading,
         error: _error,
@@ -306,6 +310,16 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
         builder: () => Form(
           key: _form,
           child: ListView(padding: const EdgeInsets.all(16), children: [
+            Card(
+              color: Edition.isPhoto ? const Color(0xFFE7F0FF) : const Color(0xFFFFF1E8),
+              child: ListTile(
+                leading: Icon(Edition.isPhoto ? Icons.photo_camera : Icons.videocam, color: Edition.isPhoto ? const Color(0xFF13286B) : const Color(0xFFF26A1B)),
+                title: Text(Edition.isPhoto ? 'Photo evidence process' : 'Video evidence process', style: const TextStyle(fontWeight: FontWeight.w800)),
+                subtitle: Text(Edition.isPhoto
+                    ? 'Seven guided, GPS-stamped photos, a numbered seal and a witness – no video.'
+                    : 'Photos, then one continuous in-app video from collection to sealing with labels.'),
+              ),
+            ),
             _locationCard(),
             _establishmentCard(),
             SectionCard(

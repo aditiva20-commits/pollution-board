@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
+import '../edition.dart';
 import '../services/code128.dart';
+import '../theme.dart';
 
 class AppLogo extends StatelessWidget {
   final double size;
@@ -22,14 +24,14 @@ class StatusChip extends StatelessWidget {
     final s = sub['status'];
     if (s == 'sealed') {
       final rec = sub['received'] == true || sub['labReceipt'] != null;
-      return StatusChip(rec ? 'Sealed · at lab' : 'Sealed', Colors.green.shade700);
+      return StatusChip(rec ? 'Sealed · at lab' : 'Sealed', Gov.green);
     }
     if (s == 'in_progress') {
       final o = sub['officer'];
       final n = o is Map ? o['name'] : o;
-      return StatusChip('In progress${n != null ? ' · $n' : ''}', Colors.orange.shade800);
+      return StatusChip('In progress${n != null ? ' · $n' : ''}', Gov.saffron);
     }
-    return StatusChip('Open', Colors.blueGrey);
+    return StatusChip('Open', Gov.muted);
   }
 
   @override
@@ -44,24 +46,144 @@ class SectionCard extends StatelessWidget {
   final String? title;
   final Widget child;
   final Widget? trailing;
-  const SectionCard({super.key, this.title, required this.child, this.trailing});
+  final IconData? icon;
+  const SectionCard({super.key, this.title, required this.child, this.trailing, this.icon});
   @override
   Widget build(BuildContext context) => Card(
         margin: const EdgeInsets.only(bottom: 12),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            if (title != null)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 10),
-                child: Row(children: [
-                  Expanded(child: Text(title!, style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
-                  if (trailing != null) trailing!,
-                ]),
+        clipBehavior: Clip.antiAlias,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          if (title != null)
+            Container(
+              padding: const EdgeInsets.fromLTRB(14, 12, 12, 12),
+              decoration: BoxDecoration(
+                color: Theme.of(context).brightness == Brightness.dark ? const Color(0xFF1B2232) : Gov.navySoft,
+                border: const Border(left: BorderSide(color: Gov.saffron, width: 4)),
               ),
-            child,
+              child: Row(children: [
+                if (icon != null) ...[Icon(icon, size: 20, color: Theme.of(context).colorScheme.primary), const SizedBox(width: 8)],
+                Expanded(child: Text(title!, style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: Theme.of(context).colorScheme.primary))),
+                if (trailing != null) trailing!,
+              ]),
+            ),
+          Padding(padding: const EdgeInsets.all(16), child: child),
+        ]),
+      );
+}
+
+/// Thin saffron–white–green band used under headers.
+class TricolourBar extends StatelessWidget {
+  final double height;
+  const TricolourBar({super.key, this.height = 4});
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        height: height,
+        child: const Row(children: [
+          Expanded(child: ColoredBox(color: Color(0xFFFF9933))),
+          Expanded(child: ColoredBox(color: Colors.white)),
+          Expanded(child: ColoredBox(color: Color(0xFF138808))),
+        ]),
+      );
+}
+
+/// Navy app bar with the tricolour band.
+class PbBar extends StatelessWidget implements PreferredSizeWidget {
+  final Widget? title;
+  final List<Widget>? actions;
+  final double? titleSpacing;
+  final Color? backgroundColor, foregroundColor;
+  const PbBar({super.key, this.title, this.actions, this.titleSpacing, this.backgroundColor, this.foregroundColor});
+  @override
+  Size get preferredSize => const Size.fromHeight(kToolbarHeight + 4);
+  @override
+  Widget build(BuildContext context) => AppBar(
+        title: title,
+        actions: actions,
+        titleSpacing: titleSpacing,
+        backgroundColor: backgroundColor,
+        foregroundColor: foregroundColor,
+        bottom: const PreferredSize(preferredSize: Size.fromHeight(4), child: TricolourBar()),
+      );
+}
+
+/// Small rounded label, e.g. the edition badge.
+class Pill extends StatelessWidget {
+  final String text;
+  final Color bg, fg;
+  final IconData? icon;
+  const Pill(this.text, {super.key, this.bg = Gov.saffronSoft, this.fg = Gov.saffron, this.icon});
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
+        decoration: BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (icon != null) ...[Icon(icon, size: 13, color: fg), const SizedBox(width: 4)],
+          Text(text, style: TextStyle(color: fg, fontSize: 11.5, fontWeight: FontWeight.w800, letterSpacing: 0.3)),
+        ]),
+      );
+}
+
+/// Shows whether a sample uses video or photo evidence.
+class ModeBadge extends StatelessWidget {
+  final String? mode;
+  const ModeBadge(this.mode, {super.key});
+  @override
+  Widget build(BuildContext context) => mode == 'photo'
+      ? const Pill('PHOTO EVIDENCE', icon: Icons.photo_camera, bg: Color(0xFFE7F0FF), fg: Gov.navy)
+      : const Pill('VIDEO EVIDENCE', icon: Icons.videocam, bg: Gov.saffronSoft, fg: Gov.saffron);
+}
+
+/// A service tile for the home grid.
+class ServiceTile extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  final int badge;
+  final VoidCallback onTap;
+  const ServiceTile(this.icon, this.label, {super.key, this.color = Gov.navy, this.badge = 0, required this.onTap});
+  @override
+  Widget build(BuildContext context) => InkWell(
+        borderRadius: BorderRadius.circular(14),
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 4),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Badge(
+              isLabelVisible: badge > 0,
+              label: Text('$badge'),
+              child: Container(
+                width: 54,
+                height: 54,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.1),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: color.withValues(alpha: 0.25)),
+                ),
+                child: Icon(icon, color: color, size: 27),
+              ),
+            ),
+            const SizedBox(height: 8),
+            Text(label, textAlign: TextAlign.center, maxLines: 2, style: const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600, height: 1.2)),
           ]),
         ),
+      );
+}
+
+/// Footer line used on the sign-in and home screens.
+class OfficialFooter extends StatelessWidget {
+  const OfficialFooter({super.key});
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Column(children: [
+          const Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            Icon(Icons.lock_outline, size: 14, color: Gov.muted),
+            SizedBox(width: 6),
+            Text('For official use · Evidence is fingerprinted and tamper-evident', style: TextStyle(color: Gov.muted, fontSize: 11.5)),
+          ]),
+          const SizedBox(height: 4),
+          Text('${Edition.appName} · ${Edition.tagline}', style: const TextStyle(color: Gov.muted, fontSize: 11.5)),
+        ]),
       );
 }
 
@@ -74,7 +196,7 @@ class KV extends StatelessWidget {
   Widget build(BuildContext context) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 3),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          SizedBox(width: 130, child: Text(k, style: TextStyle(color: Theme.of(context).hintColor))),
+          SizedBox(width: 124, child: Text(k, style: const TextStyle(color: Gov.muted, fontSize: 13.5))),
           Expanded(child: SelectableText(v, style: mono ? const TextStyle(fontFamily: 'monospace', fontSize: 12.5) : null)),
         ]),
       );
@@ -86,7 +208,7 @@ class FlagBox extends StatelessWidget {
   const FlagBox(this.text, {super.key, this.ok = false});
   @override
   Widget build(BuildContext context) {
-    final c = ok ? Colors.green.shade700 : Colors.orange.shade800;
+    final c = ok ? Gov.green : const Color(0xFFD9640F);
     return Container(
       margin: const EdgeInsets.only(bottom: 8),
       padding: const EdgeInsets.all(10),

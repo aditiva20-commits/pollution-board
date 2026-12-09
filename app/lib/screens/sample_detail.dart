@@ -7,6 +7,10 @@ import '../session.dart';
 import '../util.dart';
 import '../widgets/common.dart';
 import '../widgets/reprint_dialog.dart';
+import '../demo.dart';
+import '../theme.dart';
+import 'lab_photo_screen.dart';
+import 'photo_steps.dart';
 import 'recorder_screen.dart';
 import 'settings_screen.dart';
 import 'video_screen.dart';
@@ -47,7 +51,7 @@ class _SampleScreenState extends State<SampleScreen> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: Text(widget.code)),
+        appBar: PbBar(title: Text(widget.code)),
         body: AsyncBody(
           loading: _loading,
           error: _error,
@@ -106,8 +110,8 @@ class _SampleDetailViewState extends State<SampleDetailView> {
         MaterialPageRoute(
           builder: (_) => Scaffold(
             backgroundColor: Colors.black,
-            appBar: AppBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
-            body: InteractiveViewer(maxScale: 6, child: Center(child: Image.network(Api.I.mediaUrl(id), headers: Api.I.authHeader))),
+            appBar: PbBar(backgroundColor: Colors.black, foregroundColor: Colors.white),
+            body: InteractiveViewer(maxScale: 6, child: Center(child: EvidenceImage(id, fit: BoxFit.contain))),
           ),
         ),
       );
@@ -128,6 +132,10 @@ class _SampleDetailViewState extends State<SampleDetailView> {
     final reprints = (s['reprints'] as List).cast<Map>();
     final me = Session.I.userId;
     final canReprint = Session.I.isField && (officer?['id'] == me || Session.I.isSupervisor);
+    final photoMode = s['evidenceMode'] == 'photo';
+    final witness = s['witness'] as Map?;
+    final labPhotos = media.where((m) => m['kind'] == 'lab_photo').toList();
+    final reprintPhotos = media.where((m) => m['kind'] == 'photo' && m['reprintId'] != null).toList();
 
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       SectionCard(
@@ -149,7 +157,9 @@ class _SampleDetailViewState extends State<SampleDetailView> {
           const SizedBox(height: 10),
           KV('Collected by', '${officer?['name']} (${officer?['empCode']})'),
           KV('Sample point', fmtGeo(gps)),
-          KV('Video', '${videos.length} segment(s) · ${fmtDur(Duration(milliseconds: videoMs.toInt()))}${s['videoDistanceM'] != null ? ' · ${(s['videoDistanceM'] as num).round()} m from point' : ''}'),
+          KV('Evidence', photoMode ? 'Photo process · ${photos.length} guided photos' : 'Video process · ${videos.length} segment(s) · ${fmtDur(Duration(milliseconds: videoMs.toInt()))}${s['videoDistanceM'] != null ? ' · ${(s['videoDistanceM'] as num).round()} m from point' : ''}'),
+          if (photoMode) KV('Seal number', s['sealNo'] as String? ?? (s['sealNoHidden'] == true ? 'Hidden until the lab enters it' : '—')),
+          if (photoMode && witness != null) KV('Witness', [witness['name'], witness['designation'], witness['mobile']].where((x) => x != null && x != '').join(' · ')),
           KV('Seal hash', s['sealHash'] as String? ?? '—', mono: true),
           if (gps != null)
             Align(
@@ -163,7 +173,10 @@ class _SampleDetailViewState extends State<SampleDetailView> {
         ]),
       ),
       for (final f in flags) FlagBox(f),
-      if (lab != null) FlagBox('Received at lab by ${lab['by']} · ${fmtDate(lab['at'])} · seal ${lab['condition']}${(lab['remark'] ?? '') != '' ? ' – ${lab['remark']}' : ''}', ok: lab['condition'] == 'intact'),
+      if (lab != null)
+        FlagBox('Received at lab by ${lab['by']} · ${fmtDate(lab['at'])} · seal ${lab['condition']}'
+            '${lab['sealNoChecked'] != null ? ' · seal no. ${lab['sealNoChecked']} ${lab['sealNoMatch'] == true ? 'matches' : 'DOES NOT MATCH'}' : ''}'
+            '${(lab['remark'] ?? '') != '' ? ' – ${lab['remark']}' : ''}', ok: lab['condition'] == 'intact' && lab['sealNoMatch'] != false),
       SectionCard(
         title: 'Integrity check',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -185,7 +198,20 @@ class _SampleDetailViewState extends State<SampleDetailView> {
             icon: _checking ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.verified_user),
             label: const Text('Run integrity check'),
           ),
-          if (Session.I.isLab && lab == null) ...[
+          if (Session.I.isLab && lab == null && photoMode) ...[
+            const SizedBox(height: 10),
+            FilledButton.icon(
+              style: FilledButton.styleFrom(backgroundColor: Gov.green, minimumSize: const Size.fromHeight(52)),
+              icon: const Icon(Icons.photo_camera),
+              label: const Text('Receive at lab – photos & seal number'),
+              onPressed: () async {
+                final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => LabPhotoReceiveScreen(sub: s)));
+                if (ok == true && context.mounted) showMsg(context, 'Receipt recorded');
+                await widget.onChanged();
+              },
+            ),
+          ],
+          if (Session.I.isLab && lab == null && !photoMode) ...[
             const SizedBox(height: 10),
             FilledButton.icon(
               style: FilledButton.styleFrom(backgroundColor: Colors.red.shade700, foregroundColor: Colors.white, minimumSize: const Size.fromHeight(52)),
@@ -204,7 +230,7 @@ class _SampleDetailViewState extends State<SampleDetailView> {
           ],
         ]),
       ),
-      SectionCard(
+      if (!photoMode) SectionCard(
         title: 'Videos',
         child: FilledButton.tonalIcon(
           icon: const Icon(Icons.play_circle_outline),
@@ -214,27 +240,38 @@ class _SampleDetailViewState extends State<SampleDetailView> {
           onPressed: () => Navigator.push(context, MaterialPageRoute(builder: (_) => VideoScreen(sub: s))),
         ),
       ),
-      SectionCard(
-        title: 'Photos (${photos.length})',
-        child: GridView.count(
-          crossAxisCount: 3,
-          shrinkWrap: true,
-          physics: const NeverScrollableScrollPhysics(),
-          mainAxisSpacing: 8,
-          crossAxisSpacing: 8,
-          children: [
-            for (final p in photos)
-              InkWell(
-                onTap: () => _openPhoto(p['id'] as String),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.network(Api.I.mediaUrl(p['id'] as String), headers: Api.I.authHeader, fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const ColoredBox(color: Colors.black12, child: Icon(Icons.image_not_supported))),
+      for (final (title, list) in [
+        (photoMode ? 'Field evidence photos (${photos.length})' : 'Photos (${photos.length})', photos),
+        if (reprintPhotos.isNotEmpty) ('Reprint photos (${reprintPhotos.length})', reprintPhotos),
+        if (labPhotos.isNotEmpty) ('Lab receiving photos (${labPhotos.length})', labPhotos),
+      ])
+        SectionCard(
+          title: title,
+          icon: Icons.photo_library_outlined,
+          child: GridView.count(
+            crossAxisCount: 3,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            mainAxisSpacing: 8,
+            crossAxisSpacing: 8,
+            childAspectRatio: photoMode ? 0.78 : 1,
+            children: [
+              for (final (i, p) in list.indexed)
+                InkWell(
+                  onTap: () => _openPhoto(p['id'] as String),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Expanded(child: ClipRRect(borderRadius: BorderRadius.circular(8), child: EvidenceImage(p['id'] as String, seed: i))),
+                    if (photoMode)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 3),
+                        child: Text(stageTitles[(p['meta'] as Map?)?['stage']] ?? 'Photo', maxLines: 2, overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11, height: 1.15, color: Gov.muted)),
+                      ),
+                  ]),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
-      ),
       SectionCard(
         title: '${s['testName']} details',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -260,7 +297,16 @@ class _SampleDetailViewState extends State<SampleDetailView> {
                 if (r['status'] == 'approved' && ((r['requestedBy'] as Map)['id'] == me || officer?['id'] == me))
                   Padding(
                     padding: const EdgeInsets.only(top: 6),
-                    child: FilledButton.icon(
+                    child: photoMode
+                        ? FilledButton.icon(
+                            icon: const Icon(Icons.print),
+                            label: const Text('Print approved reprint & photograph it'),
+                            onPressed: () async {
+                              await photoReprintFlow(context, s, r);
+                              await widget.onChanged();
+                            },
+                          )
+                        : FilledButton.icon(
                       icon: const Icon(Icons.videocam),
                       label: const Text('Record & print approved reprint'),
                       onPressed: () async {

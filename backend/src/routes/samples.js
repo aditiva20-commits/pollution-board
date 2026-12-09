@@ -4,13 +4,17 @@ import { ah, bad, conflict, notFound, str, sha256, iso } from '../util.js';
 import { requireRole } from '../auth.js';
 import { appendEvent, getSubRow, subDetail, evidence, sealPayload, verifyChain } from '../custody.js';
 import { stat, readStream, hashStored } from '../storage.js';
+import { isPhotoMode, LAB_STAGES, stagePhotos } from '../photo.js';
 
 const r = Router();
 const code = (req) => String(req.params.code || '').trim().toUpperCase();
 
 /** Look up a sealed sample by its barcode */
 r.get('/samples/:code', ah(async (req, res) => {
-  res.json(await subDetail(await getSubRow('s.sample_code', code(req), req.user)));
+  const d = await subDetail(await getSubRow('s.sample_code', code(req), req.user));
+  // photo mode: the lab reads the seal number off the packet itself, so it is not shown before the receipt
+  if (req.user.role === 'lab' && d.sealNo && !d.labReceipt) { d.sealNo = null; d.sealNoHidden = true; }
+  res.json(d);
 }));
 
 async function integrity(s) {
@@ -20,12 +24,12 @@ async function integrity(s) {
     let ok = false, note = null;
     try { ok = (await hashStored(m.storage_key)) === m.sha256; if (!ok) note = 'file content changed'; }
     catch { note = 'file missing'; }
-    items.push({ label: { photo: 'Photo', video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab receiving video' }[m.kind] || m.kind, mediaId: m.id, ok, note });
+    items.push({ label: { photo: 'Photo', video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab receiving video', lab_photo: 'Lab receiving photo' }[m.kind] || m.kind, mediaId: m.id, ok, note });
   }
   let sealOk = null;
   if (s.status === 'sealed') sealOk = sha256(sealPayload(s, ev.photos, ev.videos, ev.originalPrints)) === s.seal_hash;
   const chain = await verifyChain(s.id);
-  items.push({ label: 'Sealed record (details, GPS, photos, video, labels)', ok: sealOk === true, note: sealOk === null ? 'not sealed' : sealOk ? null : 'record differs from seal' });
+  items.push({ label: isPhotoMode(s) ? 'Sealed record (details, GPS, stage photos, seal no., witness, labels)' : 'Sealed record (details, GPS, photos, video, labels)', ok: sealOk === true, note: sealOk === null ? 'not sealed' : sealOk ? null : 'record differs from seal' });
   items.push({ label: `Custody log (${chain.count} events, hash-chained)`, ok: chain.ok, note: chain.ok ? null : `chain broken at event ${chain.brokenAt}` });
   return { ok: items.every((i) => i.ok), items, checkedAt: new Date().toISOString() };
 }
@@ -43,17 +47,27 @@ r.post('/samples/:code/receipt', requireRole('lab', 'admin'), ah(async (req, res
   const condition = String(req.body.condition || '');
   if (!['intact', 'damaged'].includes(condition)) throw bad('condition must be intact or damaged');
   const remark = str(req.body.remark, { min: condition === 'damaged' ? 5 : 0, max: 1000, name: 'Remark' });
-  if (process.env.REQUIRE_LAB_VIDEO !== 'false') {
+  let sealCheck = { checked: null, match: null };
+  if (isPhotoMode(s)) {
+    const lab = (await query(`SELECT * FROM media WHERE sub_id=$1 AND kind='lab_photo' AND deleted_at IS NULL ORDER BY uploaded_at`, [s.id])).rows;
+    const st = stagePhotos(lab);
+    const miss = LAB_STAGES.filter((x) => !st[x.key]);
+    if (miss.length) throw conflict(`Photograph first: ${miss.map((x) => x.label).join(', ')}`, 'lab_photos_required');
+    const checked = String(req.body.sealNo || '').trim().toUpperCase();
+    if (!checked) throw bad('Enter the seal number printed on the packet', 'seal_no');
+    sealCheck = { checked, match: checked === s.seal_no };
+    if (!sealCheck.match && condition !== 'damaged') throw conflict(`Seal number ${checked} does not match the sealed record – record the packet as damaged/tampered with a remark`, 'seal_no_mismatch');
+  } else if (process.env.REQUIRE_LAB_VIDEO !== 'false') {
     const v = (await query(`SELECT 1 FROM media WHERE sub_id=$1 AND kind='lab_video' AND deleted_at IS NULL`, [s.id])).rowCount;
     if (!v) throw conflict('Record the lab receiving video in the app first', 'lab_video_required');
   }
   const report = await integrity(s);
   await tx(async (c) => {
     try {
-      await c.query(`INSERT INTO lab_receipts (sub_id, received_by, seal_condition, remark, integrity_ok, integrity_report) VALUES ($1,$2,$3,$4,$5,$6)`,
-        [s.id, req.user.id, condition, remark || null, report.ok, report]);
+      await c.query(`INSERT INTO lab_receipts (sub_id, received_by, seal_condition, remark, integrity_ok, integrity_report, seal_no_checked, seal_no_match)
+        VALUES ($1,$2,$3,$4,$5,$6,$7,$8)`, [s.id, req.user.id, condition, remark || null, report.ok, report, sealCheck.checked, sealCheck.match]);
     } catch (e) { if (e.code === '23505') throw conflict('Receipt already recorded', 'duplicate'); throw e; }
-    await appendEvent(c, s.id, req.user.id, 'lab_received', `Received at lab · seal ${condition.toUpperCase()} · integrity ${report.ok ? 'PASS' : 'FAIL'}${remark ? ' · ' + remark : ''}`);
+    await appendEvent(c, s.id, req.user.id, 'lab_received', `Received at lab · seal ${condition.toUpperCase()}${sealCheck.checked ? ` · seal no. ${sealCheck.checked} ${sealCheck.match ? 'MATCHES' : 'DOES NOT MATCH'}` : ''} · integrity ${report.ok ? 'PASS' : 'FAIL'}${remark ? ' · ' + remark : ''}`);
   });
   res.status(201).json(await subDetail(s));
 }));
@@ -88,11 +102,11 @@ r.get('/samples', ah(async (req, res) => {
   let where = `s.status='sealed'`;
   if (req.user.role !== 'admin') { params.push(req.user.region_code); where += ` AND t.region_code=$1`; }
   const { rows } = await query(`SELECT s.id, s.sample_code, s.sealed_at, tt.name AS test_name, t.site_name, t.village, u.name AS officer,
-      l.seal_condition FROM sub_transactions s JOIN transactions t ON t.id=s.txn_id JOIN test_types tt ON tt.code=s.test_code
+      l.seal_condition, t.evidence_mode FROM sub_transactions s JOIN transactions t ON t.id=s.txn_id JOIN test_types tt ON tt.code=s.test_code
       JOIN users u ON u.id=s.officer_id LEFT JOIN lab_receipts l ON l.sub_id=s.id
       WHERE ${where} ORDER BY s.sealed_at DESC LIMIT 200`, params);
   res.json(rows.map((x) => ({ id: x.id, sampleCode: x.sample_code, sealedAt: iso(x.sealed_at), testName: x.test_name,
-    site: `${x.site_name}, ${x.village}`, officer: x.officer, received: x.seal_condition })));
+    site: `${x.site_name}, ${x.village}`, officer: x.officer, received: x.seal_condition, evidenceMode: x.evidence_mode })));
 }));
 
 export default r;

@@ -1,6 +1,7 @@
 import { query } from './db.js';
 import { canonical, sha256, iso, notFound } from './util.js';
 import { assertRegion } from './auth.js';
+import { isPhotoMode, stagePhotos, photoFlags, STAGES } from './photo.js';
 
 const eventHashInput = (e, prev) => canonical({
   sub: e.sub_id, at: iso(e.at), actor: e.actor_id ?? null, type: e.type, message: e.message,
@@ -39,6 +40,19 @@ export async function verifyChain(subId) {
 
 /** The exact record whose SHA-256 becomes the seal hash. */
 export function sealPayload(s, photos, videos, prints) {
+  if (isPhotoMode(s)) {
+    const st = stagePhotos(photos);
+    return canonical({
+      mode: 'photo', sampleCode: s.sample_code, txnNo: s.txn_no, testCode: s.test_code, officer: s.officer_emp_code,
+      fields: s.fields, remarks: s.remarks ?? '',
+      gps: { lat: s.gps_lat, lng: s.gps_lng, accuracy: s.gps_accuracy, capturedAt: iso(s.gps_captured_at) },
+      stages: STAGES.map((x) => [x.key, st[x.key]?.sha256 ?? null, iso(st[x.key]?.uploaded_at)]),
+      photos: photos.map((p) => p.sha256),
+      labels: prints.map((p) => [p.copy, iso(p.printed_at)]),
+      sealNo: s.seal_no, witness: s.witness ?? null,
+      checklist: s.checklist, sealedAt: iso(s.sealed_at),
+    });
+  }
   return canonical({
     sampleCode: s.sample_code, txnNo: s.txn_no, testCode: s.test_code, officer: s.officer_emp_code,
     fields: s.fields, remarks: s.remarks ?? '',
@@ -52,7 +66,7 @@ export function sealPayload(s, photos, videos, prints) {
 
 const SUB_SQL = `
   SELECT s.*, t.txn_no, t.region_code, t.site_name, t.owner_name, t.owner_mobile, t.village, t.district, t.purpose,
-         t.site_lat, t.site_lng, t.site_accuracy, t.site_place_source, t.site_category,
+         t.site_lat, t.site_lng, t.site_accuracy, t.site_place_source, t.site_category, t.evidence_mode,
          tt.name AS test_name, tt.short AS test_short, tt.fields AS test_fields,
          u.name AS officer_name, u.emp_code AS officer_emp_code
   FROM sub_transactions s
@@ -78,7 +92,8 @@ export async function evidence(subId, client = { query }) {
      WHERE p.sub_id=$1 ORDER BY p.id`, [subId])).rows;
   return {
     media, prints,
-    photos: media.filter((m) => m.kind === 'photo'),
+    // photos that belong to the sealed record (reprint photos taken after sealing are kept separately)
+    photos: media.filter((m) => m.kind === 'photo' && !m.reprint_id),
     videos: media.filter((m) => m.kind === 'video'),
     originalPrints: prints.filter((p) => p.reprint_no === 0 && p.status === 'sent').sort((a, b) => a.copy.localeCompare(b.copy)),
   };
@@ -107,6 +122,7 @@ export async function subDetail(s) {
     site: { name: s.site_name, owner: s.owner_name, ownerMobile: s.owner_mobile, village: s.village, district: s.district, purpose: s.purpose,
       gps: s.site_lat == null ? null : { lat: s.site_lat, lng: s.site_lng, accuracy: s.site_accuracy }, placeSource: s.site_place_source, category: s.site_category },
     testCode: s.test_code, testName: s.test_name, testShort: s.test_short, testFields: s.test_fields,
+    evidenceMode: s.evidence_mode || 'video', sealNo: s.seal_no ?? null, witness: s.witness ?? null,
     sampleCode: s.sample_code, status: s.status, step: s.step,
     officer: s.officer_id ? { id: s.officer_id, name: s.officer_name, empCode: s.officer_emp_code } : null,
     startedAt: iso(s.started_at), fields: s.fields, remarks: s.remarks,
@@ -120,13 +136,14 @@ export async function subDetail(s) {
       decidedBy: r.decided_name || null, decidedAt: iso(r.decided_at), remark: r.decision_remark, completedAt: iso(r.completed_at),
       printedCopies: ev.prints.filter((p) => p.reprint_id === r.id && p.status === 'sent').map((p) => p.copy) })),
     events: events.map((e) => ({ at: iso(e.at), type: e.type, message: e.message, actor: e.actor, videoOffsetMs: e.video_offset_ms, video: e.video || (e.video_offset_ms != null ? 'collection' : null) })),
-    labReceipt: lab ? { by: lab.by_name, at: iso(lab.received_at), condition: lab.seal_condition, remark: lab.remark, integrityOk: lab.integrity_ok } : null,
+    labReceipt: lab ? { by: lab.by_name, at: iso(lab.received_at), condition: lab.seal_condition, remark: lab.remark, integrityOk: lab.integrity_ok,
+      sealNoChecked: lab.seal_no_checked ?? null, sealNoMatch: lab.seal_no_match ?? null } : null,
     flags: [...flags(s, ev), ...(() => { const n = events.filter((e) => e.type === 'device_app_background').length; return n ? [`App left the foreground ${n}× during recording`] : []; })()],
   };
 }
 
 export function flags(s, ev) {
-  const f = [];
+  const f = isPhotoMode(s) ? photoFlags(s, ev) : [];
   if (s.gps_mocked) f.push('GPS reported as mock / simulated location');
   if (s.video_distance_m != null && s.video_distance_m > Number(process.env.LOCATION_MISMATCH_M || 150))
     f.push(`Video recorded ${Math.round(s.video_distance_m)} m from the sample point`);

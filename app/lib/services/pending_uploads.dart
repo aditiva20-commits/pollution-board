@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 
 import '../api.dart';
+import '../demo.dart';
 import 'evidence.dart';
 
 /// Evidence files and final steps (seal / reprint completion / lab receipt) that must reach the server.
@@ -43,6 +44,7 @@ class PendingUploads extends ChangeNotifier {
 
   /// Background sync while the app is open (signed in).
   void startAutoSync() {
+    if (Demo.on) return;
     _timer ??= Timer.periodic(const Duration(seconds: 30), (_) {
       if (count > 0 && !busy && Api.I.token != null) flushAll();
     });

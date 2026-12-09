@@ -6,6 +6,7 @@ import 'package:url_launcher/url_launcher.dart';
 
 import '../api.dart';
 import '../config.dart';
+import '../demo.dart';
 import '../services/evidence.dart';
 import '../services/location_service.dart';
 import '../services/pending_uploads.dart';
@@ -218,6 +219,7 @@ class _PhotosStepState extends State<PhotosStep> with WidgetsBindingObserver {
   }
 
   Future<void> _initCam() async {
+    if (Demo.on) return;
     try {
       final cams = await availableCameras();
       if (cams.isEmpty) throw Exception('No camera found on this device');
@@ -239,7 +241,7 @@ class _PhotosStepState extends State<PhotosStep> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (Platform.isWindows) return;
+    if (Demo.on || Platform.isWindows) return;
     final c = _cam;
     if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
       if (c != null) {
@@ -322,14 +324,16 @@ class _PhotosStepState extends State<PhotosStep> with WidgetsBindingObserver {
           child: Container(
             color: Colors.black,
             height: 340,
-            child: c != null && c.value.isInitialized
+            child: Demo.on
+                ? const DemoScene(seed: 2)
+                : c != null && c.value.isInitialized
                 ? Center(child: CameraPreview(c))
                 : Center(child: _camError != null ? Padding(padding: const EdgeInsets.all(16), child: Text(_camError!, style: const TextStyle(color: Colors.white))) : const CircularProgressIndicator()),
           ),
         ),
         const SizedBox(height: 10),
         FilledButton.icon(
-          onPressed: _busy || c == null || photos.length >= AppConfig.maxPhotos ? null : _snap,
+          onPressed: _busy || (c == null && !Demo.on) || photos.length >= AppConfig.maxPhotos ? null : _snap,
           icon: _busy ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)) : const Icon(Icons.photo_camera),
           label: Text(photos.length >= AppConfig.maxPhotos ? 'Maximum ${AppConfig.maxPhotos} photos taken' : 'Capture photo (${photos.length}/${AppConfig.maxPhotos})'),
         ),
@@ -345,8 +349,7 @@ class _PhotosStepState extends State<PhotosStep> with WidgetsBindingObserver {
               Stack(fit: StackFit.expand, children: [
                 ClipRRect(
                   borderRadius: BorderRadius.circular(8),
-                  child: Image.network(Api.I.mediaUrl(p['id'] as String), headers: Api.I.authHeader, fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const ColoredBox(color: Colors.black12, child: Icon(Icons.image_not_supported))),
+                  child: EvidenceImage(p['id'] as String),
                 ),
                 Positioned(
                   top: 2,

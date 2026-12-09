@@ -7,11 +7,14 @@ Adds permissions, names and minimum OS versions to the native projects that
     flutter create --platforms=android,ios,windows --org com.pollutionboard --project-name pollution_board .
     python tool/configure_platforms.py
 """
+import os
 import pathlib
 import re
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-APP_NAME = "Pollution Board"
+# EDITION=photo → the photo-evidence app: own name and own app id, so both apps can be installed side by side.
+PHOTO = os.environ.get("EDITION", "video") == "photo"
+APP_NAME = "Pollution Board Photo" if PHOTO else "Pollution Board"
 IOS_MIN = "15.5"
 
 
@@ -63,6 +66,7 @@ def android_settings(s):
 
 
 def android_app_gradle(s):
+    s = re.sub(r'(applicationId\s*=?\s*")([^"]+?)(?:\.photo)?(")', lambda m: m.group(1) + m.group(2) + (".photo" if PHOTO else "") + m.group(3), s)
     s = s.replace("ndkVersion = flutter.ndkVersion", 'ndkVersion = "27.0.12077973"')
     s = s.replace("ndkVersion flutter.ndkVersion", 'ndkVersion "27.0.12077973"')
     s = re.sub(r"minSdk\s*=\s*flutter\.minSdkVersion", "minSdk = 24", s)
@@ -96,7 +100,8 @@ def ios_plist(s):
 
 
 def ios_pbx(s):
-    return re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;", f"IPHONEOS_DEPLOYMENT_TARGET = {IOS_MIN};", s)
+    s = re.sub(r"IPHONEOS_DEPLOYMENT_TARGET = [0-9.]+;", f"IPHONEOS_DEPLOYMENT_TARGET = {IOS_MIN};", s)
+    return re.sub(r"(PRODUCT_BUNDLE_IDENTIFIER = com\.pollutionboard\.pollutionBoard)(?:\.photo)?;", lambda m: m.group(1) + (".photo" if PHOTO else "") + ";", s)
 
 
 PODFILE = f"""platform :ios, '{IOS_MIN}'
@@ -154,7 +159,7 @@ if (ROOT / "ios").exists():
         edit("ios/Podfile", lambda s: re.sub(r"^#?\s*platform :ios, '[0-9.]+'", f"platform :ios, '{IOS_MIN}'", s, flags=re.M))
 
 # ---------------- Windows ----------------
-edit("windows/runner/main.cpp", lambda s: s.replace('L"pollution_board"', f'L"{APP_NAME}"'))
-edit("windows/runner/Runner.rc", lambda s: re.sub(r'(VALUE "(?:FileDescription|ProductName)", )"pollution_board"', rf'\1"{APP_NAME}"', s))
+edit("windows/runner/main.cpp", lambda s: re.sub(r'L"(pollution_board|Pollution Board(?: Photo)?)"', f'L"{APP_NAME}"', s))
+edit("windows/runner/Runner.rc", lambda s: re.sub(r'(VALUE "(?:FileDescription|ProductName)", )"(?:pollution_board|Pollution Board(?: Photo)?)"', rf'\1"{APP_NAME}"', s))
 
 print("done")

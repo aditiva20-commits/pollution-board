@@ -1,7 +1,9 @@
 /// Build-time settings. Override with --dart-define, e.g.
 ///   flutter build apk --dart-define=API_BASE=https://pb.example.gov.in/api --dart-define=SHOW_DEMO=false
+import 'edition.dart';
+
 class AppConfig {
-  static const appName = 'Pollution Board';
+  static const appName = Edition.appName;
 
   /// Default server; users can change it on the login screen (Server settings).
   /// Hosted on Render (free plan). For a local server use e.g. http://10.0.2.2:8080/api (Android emulator).

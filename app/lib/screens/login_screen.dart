@@ -6,6 +6,8 @@ import 'package:flutter/services.dart';
 import '../api.dart';
 import '../config.dart';
 import '../session.dart';
+import '../edition.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
 import 'settings_screen.dart';
 
@@ -116,18 +118,66 @@ class _LoginScreenState extends State<LoginScreen> {
     final t = Theme.of(context);
     final otp = _otp;
     return Scaffold(
-      body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 460),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                const Center(child: AppLogo(size: 96)),
-                const SizedBox(height: 14),
-                Text(AppConfig.appName, textAlign: TextAlign.center, style: t.textTheme.headlineMedium?.copyWith(fontWeight: FontWeight.w800, color: t.colorScheme.primary)),
-                Text('Sample collection & chain of custody', textAlign: TextAlign.center, style: t.textTheme.bodyLarge),
-                const SizedBox(height: 24),
+      backgroundColor: Gov.page,
+      body: SingleChildScrollView(
+        child: Column(children: [
+          // ── header ──
+          Container(
+            width: double.infinity,
+            decoration: const BoxDecoration(
+              gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Gov.navyDark, Gov.navy]),
+            ),
+            child: SafeArea(
+              bottom: false,
+              child: Column(children: [
+                const TricolourBar(),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 26, 20, 64),
+                  child: Column(children: [
+                    Container(
+                      padding: const EdgeInsets.all(6),
+                      decoration: BoxDecoration(color: Colors.white, shape: BoxShape.circle,
+                          boxShadow: [BoxShadow(color: Colors.black.withValues(alpha: 0.25), blurRadius: 16, offset: const Offset(0, 6))]),
+                      child: const ClipOval(child: AppLogo(size: 84)),
+                    ),
+                    const SizedBox(height: 14),
+                    Text(AppConfig.appName, textAlign: TextAlign.center,
+                        style: t.textTheme.headlineSmall?.copyWith(fontWeight: FontWeight.w800, color: Colors.white, letterSpacing: 0.3)),
+                    const SizedBox(height: 4),
+                    const Text('Environment monitoring · Sample collection & chain of custody', textAlign: TextAlign.center,
+                        style: TextStyle(color: Color(0xFFC9D3F2), fontSize: 13)),
+                    const SizedBox(height: 10),
+                    Pill(Edition.tagline.toUpperCase(), icon: Edition.isPhoto ? Icons.photo_camera : Icons.videocam, bg: const Color(0x33FFFFFF), fg: Colors.white),
+                  ]),
+                ),
+              ]),
+            ),
+          ),
+          // ── sign-in card ──
+          Transform.translate(
+            offset: const Offset(0, -44),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 460),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    Card(
+                      elevation: 6,
+                      shadowColor: const Color(0x3313286B),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(18, 20, 18, 14),
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                          Row(children: [
+                            Container(width: 4, height: 22, color: Gov.saffron),
+                            const SizedBox(width: 8),
+                            Text(otp == null ? 'Officer sign in' : 'Verify one-time code',
+                                style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Gov.navy)),
+                          ]),
+                          const SizedBox(height: 4),
+                          Text(otp == null ? 'Use your regional area and registered mobile number.' : 'Enter the code to continue.',
+                              style: const TextStyle(color: Gov.muted, fontSize: 13)),
+                          const SizedBox(height: 16),
                 if (otp == null) ...[
                   if (_loadingRegions)
                     const LinearProgressIndicator()
@@ -202,6 +252,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   Text(_error!, textAlign: TextAlign.center, style: TextStyle(color: t.colorScheme.error, fontWeight: FontWeight.w600)),
                   if (_regions.isEmpty) TextButton(onPressed: _load, child: const Text('Retry')),
                 ],
+
                 const SizedBox(height: 8),
                 TextButton.icon(
                   icon: const Icon(Icons.dns_outlined),
@@ -226,10 +277,17 @@ class _LoginScreenState extends State<LoginScreen> {
                       ),
                   ]),
                 ],
-              ]),
+
+                        ]),
+                      ),
+                    ),
+                    const OfficialFooter(),
+                  ]),
+                ),
+              ),
             ),
           ),
-        ),
+        ]),
       ),
     );
   }

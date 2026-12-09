@@ -82,7 +82,7 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
     final pending = _all.where((r) => r['status'] == 'pending').toList();
     final done = _all.where((r) => r['status'] != 'pending').take(30).toList();
     return Scaffold(
-      appBar: AppBar(title: const Text('Reprint approvals')),
+      appBar: PbBar(title: const Text('Reprint approvals')),
       body: AsyncBody(
         loading: _loading,
         error: _error,

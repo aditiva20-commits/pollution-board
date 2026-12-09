@@ -3,6 +3,7 @@ import { query, tx } from '../db.js';
 import { ah, bad, forbidden, conflict, notFound, str, iso } from '../util.js';
 import { requireRole, assertRegion } from '../auth.js';
 import { appendEvent, getSubRow, subDetail } from '../custody.js';
+import { isPhotoMode } from '../photo.js';
 
 const r = Router();
 
@@ -76,10 +77,15 @@ r.post('/reprints/:id/complete', ah(async (req, res) => {
     if (rp.requested_by !== req.user.id && s.officer_id !== req.user.id) throw forbidden();
     const printed = (await c.query(`SELECT copy FROM label_prints WHERE reprint_id=$1 AND status='sent'`, [rp.id])).rows.map((x) => x.copy);
     if (rp.copies.some((x) => !printed.includes(x))) throw conflict('Print all approved labels first', 'incomplete');
-    const vid = (await c.query(`SELECT 1 FROM media WHERE reprint_id=$1 AND kind='reprint_video' AND deleted_at IS NULL`, [rp.id])).rowCount;
-    if (!vid) throw conflict('Upload the relabelling video first', 'incomplete');
+    if (isPhotoMode(s)) {
+      const ph = (await c.query(`SELECT 1 FROM media WHERE reprint_id=$1 AND kind='photo' AND deleted_at IS NULL`, [rp.id])).rowCount;
+      if (!ph) throw conflict('Photograph the new label on the seal first', 'incomplete');
+    } else {
+      const vid = (await c.query(`SELECT 1 FROM media WHERE reprint_id=$1 AND kind='reprint_video' AND deleted_at IS NULL`, [rp.id])).rowCount;
+      if (!vid) throw conflict('Upload the relabelling video first', 'incomplete');
+    }
     await c.query(`UPDATE reprint_requests SET status='printed', completed_at=now() WHERE id=$1`, [rp.id]);
-    await appendEvent(c, s.id, req.user.id, 'reprint_completed', `Reprint #${rp.seq_no} labels applied on camera`);
+    await appendEvent(c, s.id, req.user.id, 'reprint_completed', `Reprint #${rp.seq_no} labels applied ${isPhotoMode(s) ? '(photographed)' : 'on camera'}`);
   });
   res.json(await subDetail(await getSubRow('s.id', subId, req.user)));
 }));

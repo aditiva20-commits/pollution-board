@@ -7,15 +7,33 @@ import { bad, forbidden, conflict, HttpError, sha256File } from './util.js';
 import { appendEvent, getSubRow } from './custody.js';
 import { store } from './storage.js';
 import { probeVideo, videoIssues } from './mp4.js';
+import { isPhotoMode, checkStagePhoto, retireStage, assertLabCanPhoto, STAGE_LABEL } from './photo.js';
 
-export const KINDS = ['photo', 'video', 'reprint_video', 'lab_video'];
+export const KINDS = ['photo', 'video', 'reprint_video', 'lab_video', 'lab_photo'];
 export const PHOTO_MAX_BYTES = Math.round(Number(process.env.PHOTO_MAX_MB || 3) * 1024 * 1024);
 export const VIDEO_KINDS = new Set(['video', 'reprint_video', 'lab_video']);
-const LABEL = { photo: 'Photo', video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab receiving video' };
+const LABEL = { photo: 'Photo', video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab receiving video', lab_photo: 'Lab receiving photo' };
 
 /** Throws unless `user` may add a file of `kind` to sample `s` right now. Returns { reprintId }. */
 export async function checkMediaAllowed(c, s, user, kind, fields = {}) {
   if (!KINDS.includes(kind)) throw bad(`kind must be one of ${KINDS.join(', ')}`);
+  const photoMode = isPhotoMode(s);
+  if (photoMode && ['video', 'reprint_video', 'lab_video'].includes(kind)) throw conflict('This collection uses the photo-only process – videos are not part of it', 'photo_mode');
+  if (!photoMode && kind === 'lab_photo') throw conflict('This collection uses the video process – record the lab receiving video', 'video_mode');
+  if (kind === 'lab_photo') {
+    assertLabCanPhoto(user, s);
+    if ((await c.query('SELECT 1 FROM lab_receipts WHERE sub_id=$1', [s.id])).rowCount) throw conflict('Receipt already recorded', 'bad_state');
+    return { reprintId: null };
+  }
+  if (photoMode && kind === 'photo' && fields.reprintId) {
+    const reprintId = String(fields.reprintId);
+    const rp = (await c.query('SELECT * FROM reprint_requests WHERE id::text=$1 AND sub_id=$2', [reprintId, s.id])).rows[0];
+    if (!rp || rp.status !== 'approved') throw conflict('Reprint is not approved', 'bad_state');
+    if (rp.requested_by !== user.id && s.officer_id !== user.id) throw forbidden();
+    const printed = (await c.query(`SELECT 1 FROM label_prints WHERE reprint_id=$1 AND status='sent'`, [rp.id])).rowCount;
+    if (!printed) throw conflict('Print the approved label first, then photograph it on the seal', 'bad_state');
+    return { reprintId };
+  }
   if (kind === 'lab_video') {
     if (!['lab', 'admin'].includes(user.role)) throw forbidden('Only lab staff record the receiving video');
     if (s.status !== 'sealed') throw conflict('The sample is not sealed yet', 'bad_state');
@@ -45,7 +63,7 @@ export async function checkMediaAllowed(c, s, user, kind, fields = {}) {
 }
 
 export function checkSize(kind, size, mime) {
-  if (kind === 'photo') {
+  if (kind === 'photo' || kind === 'lab_photo') {
     if (mime && !mime.startsWith('image/')) throw bad('Photo must be an image');
     if (size > PHOTO_MAX_BYTES) throw new HttpError(413, `Photo is ${(size / 1048576).toFixed(1)} MB; the limit is ${(PHOTO_MAX_BYTES / 1048576).toFixed(0)} MB`, 'photo_too_large');
   } else {
@@ -73,11 +91,18 @@ export async function acceptFile({ user, subId, kind, tmpPath, mime, originalNam
     return await tx(async (c) => {
       await c.query('SELECT 1 FROM sub_transactions WHERE id=$1 FOR UPDATE', [subId]);
       const s = await getSubRow('s.id', subId, user, c);
-      const { reprintId } = await checkMediaAllowed(c, s, user, kind, fields);
-      const ext = path.extname(originalName || '').slice(0, 8).toLowerCase() || (kind === 'photo' ? '.jpg' : '.mp4');
-      const key = await store(tmpPath, s.id, ext);
       let meta = {};
       try { meta = typeof fields.meta === 'string' ? JSON.parse(fields.meta) : (fields.meta || {}); } catch { meta = {}; }
+      if (!meta || typeof meta !== 'object' || Array.isArray(meta)) meta = {};
+      const { reprintId } = await checkMediaAllowed(c, s, user, kind, fields);
+      let retired = 0;
+      if (isPhotoMode(s) && (kind === 'photo' || kind === 'lab_photo')) {
+        meta = await checkStagePhoto(c, s, kind, { ...meta, reprintId: reprintId || undefined });
+        delete meta.reprintId;
+        retired = await retireStage(c, s.id, kind, meta.stage, reprintId);
+      }
+      const ext = path.extname(originalName || '').slice(0, 8).toLowerCase() || (kind === 'photo' || kind === 'lab_photo' ? '.jpg' : '.mp4');
+      const key = await store(tmpPath, s.id, ext);
       if (probe || issues.length) meta = { ...meta, video: probe, videoIssues: issues };
       const capturedAt = fields.capturedAt ? new Date(fields.capturedAt) : null;
       const m = (await c.query(`INSERT INTO media (sub_id, reprint_id, kind, sha256, size_bytes, mime, storage_key, captured_at, duration_ms, source, meta, uploaded_by)
@@ -85,9 +110,10 @@ export async function acceptFile({ user, subId, kind, tmpPath, mime, originalNam
       [s.id, reprintId, kind, hash, size, mime || 'application/octet-stream', key, capturedAt && !isNaN(capturedAt) ? capturedAt : null,
         fields.durationMs ? Math.round(Number(fields.durationMs)) : null, String(fields.source || 'in_app_camera').slice(0, 40), meta, user.id])).rows[0];
       if (kind === 'photo') await c.query('UPDATE sub_transactions SET step=GREATEST(step,3) WHERE id=$1', [s.id]);
+      const stageText = meta.stage && STAGE_LABEL[meta.stage] ? ` – ${STAGE_LABEL[meta.stage]}${retired ? ' (re-taken)' : ''}${meta.distanceM != null ? `, ${meta.distanceM} m from point` : ''}` : '';
       const spec = probe ? ` · ${probe.codec} ${probe.width}×${probe.height} ${probe.fps ?? '?'} fps ${probe.videoKbps ?? '?'} kbit/s` : '';
       await appendEvent(c, s.id, user.id, `${kind}_uploaded`,
-        `${LABEL[kind]} stored (sha256 ${hash.slice(0, 16)}…, ${(size / 1048576).toFixed(2)} MB${spec})${issues.length ? ' – ' + issues.join('; ') : ''}`,
+        `${LABEL[kind]}${stageText} stored (sha256 ${hash.slice(0, 16)}…, ${(size / 1048576).toFixed(2)} MB${spec})${issues.length ? ' – ' + issues.join('; ') : ''}`,
         { data: { mediaId: m.id, sha256: hash, probe, issues } });
       return { id: m.id, sha256: hash, video: probe, videoIssues: issues };
     });

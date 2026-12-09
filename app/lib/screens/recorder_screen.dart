@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:wakelock_plus/wakelock_plus.dart';
 
 import '../api.dart';
+import '../demo.dart';
 import '../config.dart';
 import '../services/evidence.dart';
 import '../services/location_service.dart';
@@ -98,7 +99,7 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
       }
       _takeOpenReprint(widget.sub);
     }
-    WakelockPlus.enable();
+    if (!Demo.on) WakelockPlus.enable();
     _start();
   }
 
@@ -109,12 +110,13 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
     _flushTimer?.cancel();
     _poll?.cancel();
     _cam?.dispose();
-    WakelockPlus.disable();
+    if (!Demo.on) WakelockPlus.disable();
     super.dispose();
   }
 
   // ───────── camera ─────────
   Future<void> _initCamera() async {
+    if (Demo.on) return;
     final cams = await availableCameras();
     if (cams.isEmpty) throw Exception('No camera found on this device');
     final cam = cams.firstWhere((c) => c.lensDirection == CameraLensDirection.back, orElse: () => cams.first);
@@ -131,6 +133,12 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
   }
 
   Future<void> _beginSegment() async {
+    if (Demo.on) {
+      _recording = true;
+      _segStartMs = _sw.elapsedMilliseconds;
+      _segStartedAt = DateTime.now();
+      return;
+    }
     final c = _cam!;
     if (Platform.isIOS) await c.prepareForVideoRecording();
     await c.startVideoRecording();
@@ -570,7 +578,9 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
       Expanded(
         flex: 11,
         child: Stack(fit: StackFit.expand, children: [
-          if (c != null && c.value.isInitialized)
+          if (Demo.on)
+            const DemoScene(seed: 3)
+          else if (c != null && c.value.isInitialized)
             Center(child: CameraPreview(c))
           else
             Center(
@@ -628,7 +638,7 @@ class _RecorderScreenState extends State<RecorderScreen> with WidgetsBindingObse
       Expanded(
         flex: 10,
         child: Theme(
-          data: ThemeData(brightness: Brightness.dark, useMaterial3: true, colorSchemeSeed: const Color(0xFF0B6E4F)),
+          data: ThemeData(brightness: Brightness.dark, useMaterial3: true, colorSchemeSeed: const Color(0xFF13286B)),
           child: ListView(padding: const EdgeInsets.fromLTRB(14, 10, 14, 16), children: [
             Text(_isLab ? 'Show the sealed packet and both labels on camera before opening anything.' : 'Keep recording. Labels print from here and the video does not stop.',
                 style: TextStyle(color: Colors.white.withValues(alpha: 0.8))),

@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../api.dart';
+import '../demo.dart';
 import '../util.dart';
 import '../widgets/common.dart';
 import 'sample_detail.dart';
@@ -20,7 +21,7 @@ class _LabScreenState extends State<LabScreen> {
   bool _loading = true;
   Object? _error;
 
-  bool get _canScan => Platform.isAndroid || Platform.isIOS;
+  bool get _canScan => Demo.on || Platform.isAndroid || Platform.isIOS;
 
   @override
   void initState() {
@@ -61,7 +62,7 @@ class _LabScreenState extends State<LabScreen> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('Receive & verify')),
+      appBar: PbBar(title: const Text('Receive & verify')),
       body: AsyncBody(
         loading: _loading,
         error: _error,
@@ -123,24 +124,25 @@ class ScannerScreen extends StatefulWidget {
 
 class _ScannerScreenState extends State<ScannerScreen> {
   // Full-HD analysis (default is ~640 px): thin printed barcodes need the detail.
-  final _ctl = MobileScannerController(
-    formats: const [BarcodeFormat.code128],
-    cameraResolution: const Size(1920, 1080),
-    detectionSpeed: DetectionSpeed.normal,
-  );
+  MobileScannerController? _ctlOrNull;
+  MobileScannerController get _ctl => _ctlOrNull ??= MobileScannerController(
+        formats: const [BarcodeFormat.code128],
+        cameraResolution: const Size(1920, 1080),
+        detectionSpeed: DetectionSpeed.normal,
+      );
   bool _done = false;
   bool _torch = false;
   double _zoom = 0;
 
   @override
   void dispose() {
-    _ctl.dispose();
+    _ctlOrNull?.dispose();
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Scan sample barcode'), actions: [
+        appBar: PbBar(title: const Text('Scan sample barcode'), actions: [
           IconButton(
             tooltip: 'Torch',
             icon: Icon(_torch ? Icons.flash_on : Icons.flash_off),
@@ -151,7 +153,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
           ),
         ]),
         body: Stack(children: [
-          MobileScanner(
+          if (Demo.on) const Positioned.fill(child: DemoScene(seed: 5)) else MobileScanner(
             controller: _ctl,
             onDetect: (capture) {
               final v = capture.barcodes.firstOrNull?.rawValue?.trim();
