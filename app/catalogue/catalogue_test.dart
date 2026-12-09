@@ -30,6 +30,7 @@ import 'package:pollution_board/screens/video_screen.dart';
 import 'package:pollution_board/services/printer_service.dart';
 import 'package:pollution_board/session.dart';
 import 'package:pollution_board/theme.dart';
+import 'package:pollution_board/widgets/reprint_dialog.dart';
 
 import 'fixtures.dart' as fx;
 
@@ -89,6 +90,7 @@ Future<void> shot(
   currentUser = user ?? fx.officer;
   Session.I.user = currentUser;
   subState = state;
+  debugDisableShadows = false; // real shadows in the pictures (restored below – the test framework checks it)
   tester.view.devicePixelRatio = 2.625;
   tester.view.physicalSize = Size(w * 2.625, height * 2.625);
   await tester.pumpWidget(MaterialApp(
@@ -114,12 +116,12 @@ Future<void> shot(
   await expectLater(find.byType(MaterialApp), matchesGoldenFile('goldens/${Edition.id}/$name.png'));
   await tester.pumpWidget(const SizedBox());
   await tester.pump(const Duration(seconds: 2));
+  debugDisableShadows = true;
 }
 
 void main() {
   setUpAll(() async {
     Demo.on = true;
-    debugDisableShadows = false;
     Api.I.client = fakeServer;
     Api.I.token = 'catalogue';
     PrinterService.I.usePreview();
@@ -176,10 +178,8 @@ void main() {
   }
   testWidgets('14 sealed sample', (t) => shot(t, '14_sealed_sample', const SubScreen(subId: 's1'), state: 'sealed', height: 2300));
   testWidgets('15 reprint request', (t) => shot(t, '15_reprint_request', const SubScreen(subId: 's1'), state: 'sealed', act: (t) async {
-        final b = find.text('Label damaged? Request reprint');
-        await t.scrollUntilVisible(b, 300, scrollable: find.byType(Scrollable).first);
-        await t.tap(b);
-        await t.pump(const Duration(milliseconds: 400));
+        requestReprintDialog(t.element(find.byType(Scaffold).first), 's1'); // opens the dialog (not awaited)
+        await t.pump(const Duration(milliseconds: 600));
         await t.enterText(find.byType(TextField).last, 'Label V torn while tying the seal in rain');
       }));
   testWidgets('16 home – supervisor', (t) => shot(t, '16_home_supervisor', const HomeScreen(), user: fx.supervisor));

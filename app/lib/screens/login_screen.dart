@@ -236,7 +236,7 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 14),
                   FilledButton(onPressed: _busy ? null : _verify, child: Text(_busy ? 'Checking…' : 'Sign in')),
-                  Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+                  Wrap(alignment: WrapAlignment.spaceBetween, crossAxisAlignment: WrapCrossAlignment.center, children: [
                     TextButton(
                       onPressed: () => setState(() {
                         _otp = null;
