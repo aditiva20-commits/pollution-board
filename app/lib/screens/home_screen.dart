@@ -73,7 +73,8 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     final s = Session.I;
     final u = s.user!;
-    final first = s.name.split(' ').first;
+    const titles = {'Dr.', 'Dr', 'Mr.', 'Mrs.', 'Ms.', 'Shri', 'Smt.', 'Er.'};
+    final first = s.name.split(' ').firstWhere((p) => p.isNotEmpty && !titles.contains(p), orElse: () => s.name);
     return Scaffold(
       floatingActionButton: s.isField
           ? FloatingActionButton.extended(onPressed: () => _open(const NewTxnScreen()), icon: const Icon(Icons.add_location_alt), label: const Text('New collection'))
