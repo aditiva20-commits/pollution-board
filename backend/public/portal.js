@@ -354,7 +354,13 @@ async function samples() {
 async function sampleView(code) {
   const s = await api('/samples/' + encodeURIComponent(code));
   const st = STATUS[s.status];
-  const photos = s.media.filter((m) => m.kind === 'photo');
+  const photoMode = s.evidenceMode === 'photo';
+  const STAGE = { site: 'Site and sampling point', collection: 'Sample being collected', container: 'Filled container, closed', sealed: 'Packet sealed – seal number',
+    label_h: 'Label H on the seal', label_v: 'Label V on the seal', witness: 'Witness with sealed sample', lab_packet: 'Lab: packet as received',
+    lab_seal: 'Lab: seal and seal number', lab_labels: 'Lab: labels H and V', reprint_applied: 'Reprinted label applied' };
+  const photos = s.media.filter((m) => m.kind === 'photo' && !m.reprintId);
+  const extraPhotos = s.media.filter((m) => m.kind === 'lab_photo' || (m.kind === 'photo' && m.reprintId));
+  const photoFig = (p) => `<figure><img alt="${esc(STAGE[p.meta?.stage] || 'Sample photo')}" data-m="${p.id}">${p.meta?.stage ? `<figcaption>${esc(STAGE[p.meta.stage] || p.meta.stage)}${p.meta.distanceM != null ? ` · ${p.meta.distanceM} m` : ''}</figcaption>` : ''}</figure>`;
   const videos = s.media.filter((m) => m.kind === 'video');
   const labVideos = s.media.filter((m) => m.kind === 'lab_video');
   const reprintVideos = s.media.filter((m) => m.kind === 'reprint_video');
@@ -364,9 +370,10 @@ async function sampleView(code) {
   $('#main').innerHTML = `
     <div class="head"><div><a href="#samples">← Samples</a><h1 style="margin-top:6px">${esc(s.sampleCode)}</h1>
       <p class="muted">${esc(s.testName)} · ${esc(s.txnNo)} · ${esc(s.site.name)}, ${esc(s.site.village)}, ${esc(s.site.district)}</p></div>
-      <span class="chip" style="font-size:15px"><span class="dot" style="background:${st.color}"></span>${st.icon} ${st.label}</span></div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><span class="chip">${photoMode ? '📷 Photo evidence' : '🎥 Video evidence'}</span>
+      <span class="chip" style="font-size:15px"><span class="dot" style="background:${st.color}"></span>${st.icon} ${st.label}</span></div></div>
     ${s.flags.map((f) => `<p class="note">⚠ ${esc(f)}</p>`).join('')}
-    ${s.labReceipt ? `<p class="note ${s.labReceipt.condition === 'intact' ? 'ok' : 'bad'}">Received at lab by ${esc(s.labReceipt.by)} · ${fmtDate(s.labReceipt.at)} · seal ${esc(s.labReceipt.condition)}${s.labReceipt.remark ? ' – ' + esc(s.labReceipt.remark) : ''}</p>` : ''}
+    ${s.labReceipt ? `<p class="note ${s.labReceipt.condition === 'intact' ? 'ok' : 'bad'}">Received at lab by ${esc(s.labReceipt.by)} · ${fmtDate(s.labReceipt.at)} · seal ${esc(s.labReceipt.condition)}${s.labReceipt.sealNoChecked ? ` · seal no. ${esc(s.labReceipt.sealNoChecked)} ${s.labReceipt.sealNoMatch ? 'matches' : '<b>DOES NOT MATCH</b>'}` : ''}${s.labReceipt.remark ? ' – ' + esc(s.labReceipt.remark) : ''}</p>` : ''}
     <div class="detail">
       <section class="card">
         ${s.status === 'sealed' ? `<p><span class="stamp">SEALED</span> <span class="muted">${fmtDate(s.sealedAt)}</span></p>` : ''}
@@ -378,7 +385,9 @@ async function sampleView(code) {
           <dt>Site location</dt><dd>${s.site.gps ? `${s.site.gps.lat.toFixed(6)}, ${s.site.gps.lng.toFixed(6)}${s.site.gps.accuracy != null ? ` ±${Math.round(s.site.gps.accuracy)} m` : ''} · <a href="https://www.google.com/maps?q=${s.site.gps.lat},${s.site.gps.lng}" target="_blank" rel="noopener">map</a>` : '—'}</dd>
           <dt>Owner / contact</dt><dd>${esc([s.site.owner, s.site.ownerMobile].filter(Boolean).join(' · ') || '—')}</dd>
           <dt>Sample point</dt><dd>${s.gps ? `${s.gps.lat.toFixed(6)}, ${s.gps.lng.toFixed(6)} ±${Math.round(s.gps.accuracy)} m · <a href="https://www.google.com/maps?q=${s.gps.lat},${s.gps.lng}" target="_blank" rel="noopener">map</a>` : '—'}</dd>
-          <dt>Video location</dt><dd>${s.videoDistanceM != null ? `${Math.round(s.videoDistanceM)} m from sample point` : '—'}</dd>
+          ${photoMode ? `<dt>Seal number</dt><dd>${esc(s.sealNo || (s.sealNoHidden ? 'hidden until the lab enters it' : '—'))}</dd>
+          <dt>Witness</dt><dd>${s.witness ? esc([s.witness.name, s.witness.designation, s.witness.mobile].filter(Boolean).join(' · ')) : '—'}</dd>`
+    : `<dt>Video location</dt><dd>${s.videoDistanceM != null ? `${Math.round(s.videoDistanceM)} m from sample point` : '—'}</dd>`}
           <dt>Started</dt><dd>${fmtDate(s.startedAt)}</dd>
           <dt>Seal hash</dt><dd class="hash">${esc(s.sealHash || '—')}</dd>
         </dl>
@@ -389,18 +398,19 @@ async function sampleView(code) {
         <h2>Integrity check</h2><p class="sub">Re-computes every file fingerprint, the seal and the custody chain on the server</p>
         <div id="integ"></div>
         <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="verify">Run integrity check</button>
-</div>${lab && s.status === 'sealed' && !s.labReceipt ? '<p class="note" style="margin-top:10px">To receive this sample, open it in the app and tap <b>Receive at lab – record video</b>. The receipt is saved with the lab video.</p>' : ''}
+</div>${lab && s.status === 'sealed' && !s.labReceipt ? `<p class="note" style="margin-top:10px">${photoMode ? 'To receive this sample, open it in the app and tap <b>Receive at lab – photos &amp; seal number</b>.' : 'To receive this sample, open it in the app and tap <b>Receive at lab – record video</b>. The receipt is saved with the lab video.'}</p>` : ''}
       </section>
     </div>
-    <section class="card" style="margin-top:16px"><h2>Videos</h2>
+    ${photoMode ? '' : `<section class="card" style="margin-top:16px"><h2>Videos</h2>
       <p class="sub">${labVideos.length ? 'Collection and lab videos play together – compare the seal and both labels' : 'Sealing video with its custody timeline'}</p>
       ${sides.length ? `<div class="vgrid">${sides.map((sd, k) => `<div><h3>${sd.title}</h3>
         ${sd.list.length > 1 ? `<select data-part="${k}">${sd.list.map((v, i) => `<option value="${i}">Part ${i + 1} · ${Math.round((v.durationMs || 0) / 1000)} s</option>`).join('')}</select>` : ''}
         <div class="vbox" id="vbox${k}"><button class="btn" data-load="${k}">Load video</button></div>
         <p class="hash" id="vspec${k}"></p>
         <ol class="log timeline">${s.events.filter((e) => e.videoOffsetMs != null && (e.video || 'collection') === sd.tag).sort((x, y) => x.videoOffsetMs - y.videoOffsetMs).map((e) => `<li><button data-k="${k}" data-t="${e.videoOffsetMs}">${new Date(e.videoOffsetMs).toISOString().slice(14, 19)}</button> ${esc(e.message)}</li>`).join('') || '<li class="muted">No events.</li>'}</ol></div>`).join('')}</div>
-      ${sides.length > 1 ? '<div class="vsync"><button class="btn pri" id="vplay">▶ Play both</button><input type="range" id="vseek" min="0" max="1000" value="0" aria-label="Position in both videos"><span id="vtime" class="muted">0:00</span></div>' : ''}` : '<p class="muted">No video uploaded.</p>'}
-    <section class="card" style="margin-top:16px"><h2>Photos (${photos.length})</h2><div class="photos" id="photos">${photos.map((p) => `<img alt="Sample photo" data-m="${p.id}">`).join('') || '<p class="muted">None.</p>'}</div></section>
+      ${sides.length > 1 ? '<div class="vsync"><button class="btn pri" id="vplay">▶ Play both</button><input type="range" id="vseek" min="0" max="1000" value="0" aria-label="Position in both videos"><span id="vtime" class="muted">0:00</span></div>' : ''}` : '<p class="muted">No video uploaded.</p>'}</section>`}
+    <section class="card" style="margin-top:16px"><h2>${photoMode ? 'Guided evidence photos' : 'Photos'} (${photos.length})</h2><div class="photos" id="photos">${photos.map(photoFig).join('') || '<p class="muted">None.</p>'}</div></section>
+    ${extraPhotos.length ? `<section class="card" style="margin-top:16px"><h2>Lab & reprint photos (${extraPhotos.length})</h2><div class="photos">${extraPhotos.map(photoFig).join('')}</div></section>` : ''}
     <div class="grid2" style="margin-top:16px">
       <section class="card"><h2>Labels & reprints</h2>
         <ol class="log">${s.prints.map((p) => `<li>${p.reprintNo ? `<b>Reprint #${p.reprintNo}</b> – ` : ''}Label ${esc(p.copy)} · ${fmtDate(p.printedAt)} · ${esc(p.printedBy)}${p.status === 'failed' ? ' · <span class="flag">not printed (reported failure)</span>' : ''}</li>`).join('') || '<li class="muted">None.</li>'}</ol>

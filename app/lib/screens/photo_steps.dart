@@ -37,7 +37,7 @@ const labStages = [
   PhotoStage('lab_seal', 'Seal and seal number', 'Close-up of the seal; the seal number must be readable.', Icons.lock_outline),
   PhotoStage('lab_labels', 'Labels H and V', 'Both labels on the packet, barcodes readable.', Icons.qr_code_2),
 ];
-const stageTitles = {
+final Map<String, String> stageTitles = {
   for (final s in [...beforeStages, ...afterStages, ...labStages]) s.key: s.title,
   'reprint_applied': 'Reprinted label applied',
 };
