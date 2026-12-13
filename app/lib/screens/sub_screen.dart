@@ -86,7 +86,7 @@ class _SubScreenState extends State<SubScreen> {
   Widget _body() {
     final s = _s!;
     if (belongsToOtherApp(s)) {
-      return ListView(padding: const EdgeInsets.all(16), children: [WrongAppCard(s)]);
+      return ListView(padding: pagePad(context), children: [WrongAppCard(s)]);
     }
     final me = Session.I.userId;
     final officer = s['officer'] as Map?;
@@ -132,10 +132,10 @@ class _SubScreenState extends State<SubScreen> {
     );
 
     if (s['status'] == 'sealed') {
-      return ListView(padding: const EdgeInsets.all(16), children: [header, pendingBanner, SampleDetailView(sub: s, onChanged: _load)]);
+      return ListView(padding: pagePad(context), children: [header, pendingBanner, SampleDetailView(sub: s, onChanged: _load)]);
     }
     if (s['status'] == 'open') {
-      return ListView(padding: const EdgeInsets.all(16), children: [
+      return ListView(padding: pagePad(context), children: [
         header,
         SectionCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -150,7 +150,7 @@ class _SubScreenState extends State<SubScreen> {
       ]);
     }
     if (officer?['id'] != me) {
-      return ListView(padding: const EdgeInsets.all(16), children: [
+      return ListView(padding: pagePad(context), children: [
         header,
         SectionCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
@@ -167,7 +167,7 @@ class _SubScreenState extends State<SubScreen> {
     final auto = _autoStep(s);
     final step = (_viewStep ?? auto).clamp(1, auto);
     final names = _photoMode ? const ['Details', 'Location', 'Photos', 'Print & seal'] : const ['Details', 'Location', 'Photos', 'Video & seal'];
-    return ListView(padding: const EdgeInsets.all(16), children: [
+    return ListView(padding: pagePad(context), children: [
       header,
       pendingBanner,
       Row(children: [

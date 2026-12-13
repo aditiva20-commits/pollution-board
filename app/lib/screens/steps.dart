@@ -35,6 +35,10 @@ class _DetailsStepState extends State<DetailsStep> {
   };
   late final _remarks = TextEditingController(text: widget.sub['remarks'] as String? ?? '');
   bool _busy = false;
+  // A few questions at a time, so the officer never has to scroll through a long form.
+  static const _perPage = 4;
+  int _part = 0;
+  int get _parts => (_defs.length / _perPage).ceil().clamp(1, 99);
 
   Future<void> _pickDateTime(TextEditingController c, String type) async {
     final now = DateTime.now();
@@ -90,6 +94,12 @@ class _DetailsStepState extends State<DetailsStep> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
+    // fields of earlier parts were checked when leaving them; make sure none required is empty
+    final missing = _defs.where((f) => f['required'] != false && _c[f['key']]!.text.trim().isEmpty).toList();
+    if (missing.isNotEmpty) {
+      setState(() => _part = _defs.indexOf(missing.first) ~/ _perPage);
+      return showMsg(context, '${missing.first['label']} is required', error: true);
+    }
     setState(() => _busy = true);
     try {
       final r = await Api.I.put('/subs/${widget.sub['id']}/details', {
@@ -111,10 +121,35 @@ class _DetailsStepState extends State<DetailsStep> {
       child: SectionCard(
         title: '${widget.sub['testName']} details',
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          for (final f in _defs) Padding(padding: const EdgeInsets.only(bottom: 12), child: _input(f)),
-          TextFormField(controller: _remarks, maxLines: 3, decoration: const InputDecoration(labelText: 'Remarks / field observations (colour, odour, weather…)')),
+          if (_parts > 1) ...[
+            Row(children: [
+              Text('Part ${_part + 1} of $_parts', style: const TextStyle(color: Color(0xFFF26A1B), fontWeight: FontWeight.w800)),
+              const SizedBox(width: 10),
+              Expanded(child: LinearProgressIndicator(value: (_part + 1) / _parts, minHeight: 5, borderRadius: BorderRadius.circular(3))),
+            ]),
+            const SizedBox(height: 14),
+          ],
+          for (final f in _defs.skip(_part * _perPage).take(_perPage))
+            Padding(key: ValueKey(f['key']), padding: const EdgeInsets.only(bottom: 12), child: _input(f)),
+          if (_part == _parts - 1)
+            TextFormField(controller: _remarks, maxLines: 3, decoration: const InputDecoration(labelText: 'Remarks / field observations (colour, odour, weather…)')),
           const SizedBox(height: 14),
-          FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Save & continue')),
+          Row(children: [
+            if (_part > 0) ...[
+              Expanded(child: OutlinedButton(onPressed: () => setState(() => _part--), child: const Text('Back'))),
+              const SizedBox(width: 10),
+            ],
+            Expanded(
+              flex: 2,
+              child: _part < _parts - 1
+                  ? FilledButton(
+                      onPressed: () {
+                        if (_form.currentState!.validate()) setState(() => _part++);
+                      },
+                      child: const Text('Next'))
+                  : FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Saving…' : 'Save & continue')),
+            ),
+          ]),
           const SizedBox(height: 8),
           TextButton(onPressed: widget.onRelease, child: const Text('Release this test for another officer')),
         ]),

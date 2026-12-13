@@ -32,6 +32,14 @@ class _HomeScreenState extends State<HomeScreen> {
   Object? _error;
   String _q = '';
   Timer? _debounce;
+  // filters
+  String? _district, _testCode;
+  DateTimeRange? _dates;
+  List<String> _districts = [];
+  List<Json> _testTypes = [];
+  int get _filterCount => (_district != null ? 1 : 0) + (_testCode != null ? 1 : 0) + (_dates != null ? 1 : 0);
+  String _day(DateTime d) => '${d.year}-${d.month.toString().padLeft(2, '0')}-${d.day.toString().padLeft(2, '0')}';
+  String _short(DateTime d) => '${d.day.toString().padLeft(2, '0')} ${const ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][d.month - 1]}';
 
   @override
   void initState() {
@@ -47,8 +55,22 @@ class _HomeScreenState extends State<HomeScreen> {
       _error = null;
     });
     try {
-      final q = Uri.encodeQueryComponent(_q);
-      final t = await Api.I.getList('/transactions?mode=${Edition.evidenceMode}&q=$q');
+      final qp = {
+        'mode': Edition.evidenceMode,
+        if (_q.isNotEmpty) 'q': _q,
+        if (_district != null) 'district': _district!,
+        if (_testCode != null) 'testCode': _testCode!,
+        if (_dates != null) 'from': _day(_dates!.start),
+        if (_dates != null) 'to': _day(_dates!.end),
+      };
+      final t = await Api.I.getList('/transactions?${Uri(queryParameters: qp).query}');
+      if (_districts.isEmpty) {
+        try {
+          final f = await Api.I.getMap('/transactions/filters');
+          _districts = (f['districts'] as List).cast<String>();
+          _testTypes = (f['testTypes'] as List).map((e) => Json.from(e as Map)).toList();
+        } catch (_) {}
+      }
       var pa = 0;
       if (Session.I.isSupervisor) pa = (await Api.I.getList('/reprints?status=pending')).length;
       if (mounted) {
@@ -62,6 +84,92 @@ class _HomeScreenState extends State<HomeScreen> {
     } finally {
       if (mounted) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _filters() async {
+    var district = _district, test = _testCode;
+    var dates = _dates;
+    final apply = await showModalBottomSheet<bool>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 640),
+      builder: (c) => StatefulBuilder(
+        builder: (c, set) => Padding(
+          padding: EdgeInsets.fromLTRB(20, 0, 20, 20 + MediaQuery.viewInsetsOf(c).bottom),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            const Text('Filter collections', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Gov.navy)),
+            const SizedBox(height: 16),
+            DropdownButtonFormField<String?>(
+              value: district,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'City / district', prefixIcon: Icon(Icons.location_city)),
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('All cities')),
+                for (final d in _districts) DropdownMenuItem<String?>(value: d, child: Text(d)),
+              ],
+              onChanged: (v) => set(() => district = v),
+            ),
+            const SizedBox(height: 12),
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () async {
+                final now = DateTime.now();
+                final r = await showDateRangePicker(
+                  context: c,
+                  firstDate: DateTime(now.year - 3),
+                  lastDate: DateTime(now.year, now.month, now.day),
+                  initialDateRange: dates,
+                  helpText: 'Collections created between',
+                );
+                if (r != null) set(() => dates = r);
+              },
+              child: InputDecorator(
+                decoration: InputDecoration(
+                  labelText: 'Date range',
+                  prefixIcon: const Icon(Icons.date_range),
+                  suffixIcon: dates == null ? null : IconButton(icon: const Icon(Icons.clear), onPressed: () => set(() => dates = null)),
+                ),
+                child: Text(dates == null ? 'Any date' : '${_short(dates!.start)} – ${_short(dates!.end)} ${dates!.end.year}'),
+              ),
+            ),
+            const SizedBox(height: 12),
+            DropdownButtonFormField<String?>(
+              value: test,
+              isExpanded: true,
+              decoration: const InputDecoration(labelText: 'Sample type', prefixIcon: Icon(Icons.science_outlined)),
+              items: [
+                const DropdownMenuItem<String?>(value: null, child: Text('All sample types')),
+                for (final t in _testTypes) DropdownMenuItem<String?>(value: t['code'] as String, child: Text(t['name'] as String)),
+              ],
+              onChanged: (v) => set(() => test = v),
+            ),
+            const SizedBox(height: 18),
+            Row(children: [
+              Expanded(
+                child: OutlinedButton(
+                  onPressed: () => set(() {
+                    district = null;
+                    test = null;
+                    dates = null;
+                  }),
+                  child: const Text('Clear all'),
+                ),
+              ),
+              const SizedBox(width: 12),
+              Expanded(flex: 2, child: FilledButton(onPressed: () => Navigator.pop(c, true), child: const Text('Show results'))),
+            ]),
+          ]),
+        ),
+      ),
+    );
+    if (apply != true) return;
+    setState(() {
+      _district = district;
+      _testCode = test;
+      _dates = dates;
+    });
+    _load();
   }
 
   Future<void> _open(Widget page) async {
@@ -97,7 +205,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 child: Column(children: [
                   const TricolourBar(),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 12, 6, 0),
+                    padding: EdgeInsets.fromLTRB(pagePad(context, max: 1000).left, 12, pagePad(context, max: 1000).right - 10, 0),
                     child: Row(children: [
                       Container(
                         padding: const EdgeInsets.all(3),
@@ -125,7 +233,7 @@ class _HomeScreenState extends State<HomeScreen> {
                     ]),
                   ),
                   Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 14, 16, 22),
+                    padding: EdgeInsets.fromLTRB(pagePad(context, max: 1000).left, 14, pagePad(context, max: 1000).right, 22),
                     child: Row(children: [
                       CircleAvatar(
                         radius: 26,
@@ -147,7 +255,7 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 96),
+              padding: pagePad(context, max: 1000).copyWith(top: 14, bottom: 96),
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
                 // ── services ──
                 Card(
@@ -158,11 +266,11 @@ class _HomeScreenState extends State<HomeScreen> {
                         padding: EdgeInsets.only(left: 8, bottom: 4),
                         child: Text('Services', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Gov.navy)),
                       ),
-                      GridView.count(
-                        crossAxisCount: 3,
+                      GridView(
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
-                        childAspectRatio: 0.98,
+                        // fixed tile size: 3 per row on phones, more on tablets – no stretched empty space
+                        gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(maxCrossAxisExtent: 140, mainAxisExtent: 118),
                         children: [
                           if (s.isField) ServiceTile(Icons.add_location_alt, 'New collection', color: Gov.saffron, onTap: () => _open(const NewTxnScreen())),
                           ServiceTile(Icons.inventory_2_outlined, 'My collections', onTap: () => Scrollable.ensureVisible(_listKey.currentContext!, duration: const Duration(milliseconds: 400))),
@@ -229,21 +337,60 @@ class _HomeScreenState extends State<HomeScreen> {
                   Text('${_txns.length} shown', style: const TextStyle(color: Gov.muted, fontSize: 12.5)),
                 ]),
                 const SizedBox(height: 10),
-                TextField(
-                  decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search number, site, village or sample code', isDense: true),
-                  onChanged: (v) {
-                    _debounce?.cancel();
-                    _debounce = Timer(const Duration(milliseconds: 400), () {
-                      _q = v.trim();
-                      _load();
-                    });
-                  },
-                ),
+                Row(children: [
+                  Expanded(
+                    child: TextField(
+                      decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search number, site, village or sample code', isDense: true),
+                      onChanged: (v) {
+                        _debounce?.cancel();
+                        _debounce = Timer(const Duration(milliseconds: 400), () {
+                          _q = v.trim();
+                          _load();
+                        });
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Badge(
+                    isLabelVisible: _filterCount > 0,
+                    label: Text('$_filterCount'),
+                    child: OutlinedButton.icon(
+                      style: OutlinedButton.styleFrom(minimumSize: const Size(0, 48)),
+                      onPressed: _filters,
+                      icon: const Icon(Icons.tune),
+                      label: const Text('Filter'),
+                    ),
+                  ),
+                ]),
+                if (_filterCount > 0) ...[
+                  const SizedBox(height: 8),
+                  Wrap(spacing: 8, runSpacing: 6, children: [
+                    if (_district != null)
+                      InputChip(avatar: const Icon(Icons.location_city, size: 16), label: Text(_district!), onDeleted: () {
+                        setState(() => _district = null);
+                        _load();
+                      }),
+                    if (_dates != null)
+                      InputChip(avatar: const Icon(Icons.date_range, size: 16), label: Text('${_short(_dates!.start)} – ${_short(_dates!.end)}'), onDeleted: () {
+                        setState(() => _dates = null);
+                        _load();
+                      }),
+                    if (_testCode != null)
+                      InputChip(
+                        avatar: const Icon(Icons.science_outlined, size: 16),
+                        label: Text(_testTypes.firstWhere((t) => t['code'] == _testCode, orElse: () => {'name': _testCode})['name'] as String),
+                        onDeleted: () {
+                          setState(() => _testCode = null);
+                          _load();
+                        },
+                      ),
+                  ]),
+                ],
                 const SizedBox(height: 12),
                 if (_txns.isEmpty)
                   Padding(
                     padding: const EdgeInsets.all(32),
-                    child: Text(_q.isEmpty ? 'No collections yet in your region.' : 'No match.', textAlign: TextAlign.center),
+                    child: Text(_q.isEmpty && _filterCount == 0 ? 'No collections yet in your region.' : 'No collection matches the search / filters.', textAlign: TextAlign.center),
                   ),
                 for (final t in _txns) _TxnCard(t, onTap: () => _open(TxnScreen(txnId: t['id'] as String))),
                 const OfficialFooter(),

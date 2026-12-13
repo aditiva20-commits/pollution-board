@@ -37,7 +37,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: PbBar(title: const Text('Settings')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+      body: ListView(padding: pagePad(context), children: [
         SectionCard(
           title: 'Server',
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

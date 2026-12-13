@@ -21,6 +21,7 @@ import 'package:pollution_board/screens/lab_screen.dart';
 import 'package:pollution_board/screens/login_screen.dart';
 import 'package:pollution_board/screens/new_txn_screen.dart';
 import 'package:pollution_board/screens/photo_capture_screen.dart';
+import 'package:pollution_board/screens/point_screen.dart';
 import 'package:pollution_board/screens/recorder_screen.dart';
 import 'package:pollution_board/screens/sample_detail.dart';
 import 'package:pollution_board/screens/settings_screen.dart';
@@ -48,6 +49,7 @@ final fakeServer = MockClient((req) async {
   if (p == '/auth/otp/channels') return _json({'sms': true, 'email': true, 'testMode': false, 'fixedCode': false, 'ttlMin': 5});
   if (p == '/auth/otp/request') return _json({'requestId': 'q1', 'channel': 'sms', 'sentTo': '+91 98•••••001', 'codeLength': 6, 'expiresInSec': 300});
   if (p == '/transactions' && m == 'GET') return _json(fx.txns);
+  if (p == '/transactions/filters') return _json(fx.filters);
   if (p.startsWith('/transactions/')) return _json(fx.txn);
   if (p == '/test-types') return _json(fx.testTypes);
   if (p == '/purposes') return _json(fx.purposes);
@@ -89,14 +91,16 @@ Future<void> shot(
   Map<String, dynamic>? user,
   String state = 'open',
   double height = 891,
+  double width = w,
+  double dpr = 2.625,
   Future<void> Function(WidgetTester t)? act,
 }) async {
   currentUser = user ?? fx.officer;
   Session.I.user = currentUser;
   subState = state;
   debugDisableShadows = false; // real shadows in the pictures (restored below – the test framework checks it)
-  tester.view.devicePixelRatio = 2.625;
-  tester.view.physicalSize = Size(w * 2.625, height * 2.625);
+  tester.view.devicePixelRatio = dpr;
+  tester.view.physicalSize = Size(width * dpr, height * dpr);
   await tester.pumpWidget(MaterialApp(
     key: UniqueKey(),
     debugShowCheckedModeBanner: false,
@@ -147,15 +151,49 @@ void main() {
         await t.enterText(find.byType(TextField).first, '48');
       }));
   testWidgets('03 home – field officer', (t) => shot(t, '03_home_officer', const HomeScreen(), height: 1250));
-  testWidgets('04 new collection', (t) => shot(t, '04_new_collection', const NewTxnScreen(), height: 2050, act: (t) async {
-        await t.tap(find.byWidgetPredicate((w) => w is DropdownButtonFormField).first);
-        await t.pump(const Duration(milliseconds: 500));
-        await t.tap(find.textContaining('Kanha Dyes & Chemicals Pvt. Ltd. ·').last);
-        await t.pump(const Duration(milliseconds: 500));
+  Future<void> pickKanha(WidgetTester t) async {
+    await t.tap(find.byWidgetPredicate((w) => w is DropdownButtonFormField).first);
+    await t.pump(const Duration(milliseconds: 500));
+    await t.tap(find.textContaining('Kanha Dyes & Chemicals Pvt. Ltd. ·').last);
+    await t.pump(const Duration(milliseconds: 500));
+  }
+
+  testWidgets('03b home – filters', (t) => shot(t, '03b_home_filters', const HomeScreen(), act: (t) async {
+        await t.tap(find.text('Filter'));
+      }));
+  testWidgets('03c home – tablet', (t) => shot(t, '03c_home_tablet', const HomeScreen(), width: 800, height: 1280, dpr: 2));
+  testWidgets('03d home – tablet landscape', (t) => shot(t, '03d_home_tablet_landscape', const HomeScreen(), width: 1280, height: 800, dpr: 2));
+  testWidgets('04 new collection', (t) => shot(t, '04_new_collection', const NewTxnScreen(), act: pickKanha));
+  testWidgets('04b new collection – site details', (t) => shot(t, '04b_new_collection_details', const NewTxnScreen(), act: (t) async {
+        await pickKanha(t);
+        await t.tap(find.text('Next'));
+        await t.pump(const Duration(milliseconds: 400));
+        final f = find.byType(TextFormField);
+        await t.enterText(f.at(0), 'Mohan Lal (Plant manager)');
+        await t.enterText(f.at(1), '9876511111');
+      }));
+  testWidgets('04c new collection – confirm', (t) => shot(t, '04c_new_collection_confirm', const NewTxnScreen(), act: (t) async {
+        await pickKanha(t);
+        await t.tap(find.text('Next'));
+        await t.pump(const Duration(milliseconds: 400));
+        final f = find.byType(TextFormField);
+        await t.enterText(f.at(0), 'Mohan Lal (Plant manager)');
+        await t.enterText(f.at(2), 'Amausi Industrial Area');
+        await t.enterText(f.at(3), 'Lucknow');
+        await t.tap(find.text('Next'));
+        await t.pump(const Duration(milliseconds: 400));
+      }));
+  testWidgets('07b add collection point', (t) => shot(t, '07b_add_point', PointScreen(txn: fx.txn), act: (t) async {
+        await t.enterText(find.byType(TextField).first, 'ETP outlet');
+      }));
+  testWidgets('07c add collection point – tests', (t) => shot(t, '07c_add_point_tests', PointScreen(txn: fx.txn), act: (t) async {
+        await t.enterText(find.byType(TextField).first, 'ETP outlet');
+        await t.tap(find.text('Next'));
+        await t.pump(const Duration(milliseconds: 400));
         await t.tap(find.text('Industrial effluent'));
-        await t.tap(find.text('Groundwater'));
         await t.tap(find.text('Soil'));
       }));
+  testWidgets('07d collection – tablet', (t) => shot(t, '07d_collection_tablet', const TxnScreen(txnId: 't1'), width: 800, height: 1280, dpr: 2));
   testWidgets('05 nearby establishments list', (t) => shot(t, '05_nearby_establishments', const NewTxnScreen(), act: (t) async {
         await t.tap(find.byWidgetPredicate((w) => w is DropdownButtonFormField).first);
       }));
@@ -166,7 +204,7 @@ void main() {
         await t.pump(const Duration(milliseconds: 500));
         await t.enterText(find.byType(TextFormField).first, 'Shiv Shakti Electroplating Works (unregistered unit)');
       }));
-  testWidgets('07 collection (transaction)', (t) => shot(t, '07_collection', const TxnScreen(txnId: 't1'), height: 1000));
+  testWidgets('07 collection (transaction)', (t) => shot(t, '07_collection', const TxnScreen(txnId: 't1'), height: 1500));
   testWidgets('08 start a test', (t) => shot(t, '08_start_test', const SubScreen(subId: 's1'), state: 'open'));
   testWidgets('09 step 1 details', (t) => shot(t, '09_step1_details', const SubScreen(subId: 's1'), state: 'details', height: 1400));
   testWidgets('10 step 2 location', (t) => shot(t, '10_step2_location', const SubScreen(subId: 's1'), state: 'location'));

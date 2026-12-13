@@ -317,3 +317,74 @@ class WrongAppCard extends StatelessWidget {
     );
   }
 }
+
+/// Page padding: 16 on phones; on tablets the content is centred in a readable column (max 860 wide).
+EdgeInsets pagePad(BuildContext context, {double max = 860}) {
+  final w = MediaQuery.sizeOf(context).width;
+  final side = w > max + 32 ? (w - max) / 2 : 16.0;
+  return EdgeInsets.fromLTRB(side, 16, side, 24);
+}
+
+/// Step indicator for one-question-at-a-time screens.
+class WizardHeader extends StatelessWidget {
+  final int step;
+  final List<String> titles;
+  const WizardHeader({super.key, required this.step, required this.titles});
+  @override
+  Widget build(BuildContext context) => Container(
+        color: Colors.white,
+        padding: EdgeInsets.fromLTRB(pagePad(context).left, 12, pagePad(context).right, 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Text('Step ${step + 1} of ${titles.length}', style: const TextStyle(color: Gov.saffron, fontWeight: FontWeight.w800, fontSize: 12.5)),
+            const SizedBox(width: 10),
+            Expanded(child: Text(titles[step], style: const TextStyle(color: Gov.navy, fontWeight: FontWeight.w800, fontSize: 16))),
+          ]),
+          const SizedBox(height: 10),
+          Row(children: [
+            for (var i = 0; i < titles.length; i++) ...[
+              if (i > 0) const SizedBox(width: 6),
+              Expanded(
+                child: Container(
+                  height: 5,
+                  decoration: BoxDecoration(
+                    color: i < step ? Gov.green : i == step ? Gov.saffron : Gov.line,
+                    borderRadius: BorderRadius.circular(3),
+                  ),
+                ),
+              ),
+            ],
+          ]),
+        ]),
+      );
+}
+
+/// Back / Next bar fixed at the bottom of a step-by-step screen.
+class WizardButtons extends StatelessWidget {
+  final VoidCallback? onBack, onNext;
+  final String nextLabel;
+  const WizardButtons({super.key, this.onBack, this.onNext, this.nextLabel = 'Next'});
+  @override
+  Widget build(BuildContext context) => Container(
+        decoration: const BoxDecoration(color: Colors.white, border: Border(top: BorderSide(color: Gov.line))),
+        padding: EdgeInsets.fromLTRB(pagePad(context).left, 10, pagePad(context).right, 10),
+        child: SafeArea(
+          top: false,
+          child: Row(children: [
+            if (onBack != null) ...[
+              Expanded(child: OutlinedButton.icon(onPressed: onBack, icon: const Icon(Icons.arrow_back), label: const Text('Back'))),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              flex: 2,
+              child: FilledButton.icon(
+                onPressed: onNext,
+                iconAlignment: IconAlignment.end,
+                icon: const Icon(Icons.arrow_forward),
+                label: Text(nextLabel),
+              ),
+            ),
+          ]),
+        ),
+      );
+}

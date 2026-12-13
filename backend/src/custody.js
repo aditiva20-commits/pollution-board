@@ -68,11 +68,13 @@ const SUB_SQL = `
   SELECT s.*, t.txn_no, t.region_code, t.site_name, t.owner_name, t.owner_mobile, t.village, t.district, t.purpose,
          t.site_lat, t.site_lng, t.site_accuracy, t.site_place_source, t.site_category, t.evidence_mode,
          tt.name AS test_name, tt.short AS test_short, tt.fields AS test_fields,
-         u.name AS officer_name, u.emp_code AS officer_emp_code
+         u.name AS officer_name, u.emp_code AS officer_emp_code,
+         cp.seq AS point_seq, cp.name AS point_name, cp.description AS point_description, cp.lat AS point_lat, cp.lng AS point_lng, cp.accuracy AS point_accuracy
   FROM sub_transactions s
   JOIN transactions t ON t.id = s.txn_id
   JOIN test_types tt ON tt.code = s.test_code
-  LEFT JOIN users u ON u.id = s.officer_id`;
+  LEFT JOIN users u ON u.id = s.officer_id
+  LEFT JOIN collection_points cp ON cp.id = s.point_id`;
 
 export async function getSubRow(where, param, user, client = { query }) {
   const { rows } = await client.query(`${SUB_SQL} WHERE ${where} = $1`, [param]);
@@ -121,6 +123,8 @@ export async function subDetail(s) {
     id: s.id, txnId: s.txn_id, txnNo: s.txn_no, regionCode: s.region_code,
     site: { name: s.site_name, owner: s.owner_name, ownerMobile: s.owner_mobile, village: s.village, district: s.district, purpose: s.purpose,
       gps: s.site_lat == null ? null : { lat: s.site_lat, lng: s.site_lng, accuracy: s.site_accuracy }, placeSource: s.site_place_source, category: s.site_category },
+    point: s.point_id ? { id: s.point_id, seq: s.point_seq, name: s.point_name, description: s.point_description,
+      gps: { lat: s.point_lat, lng: s.point_lng, accuracy: s.point_accuracy } } : null,
     testCode: s.test_code, testName: s.test_name, testShort: s.test_short, testFields: s.test_fields,
     evidenceMode: s.evidence_mode || 'video', sealNo: s.seal_no ?? null, witness: s.witness ?? null,
     sampleCode: s.sample_code, status: s.status, step: s.step,

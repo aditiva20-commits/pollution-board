@@ -10,6 +10,7 @@ import '../edition.dart';
 import '../services/location_service.dart';
 import '../services/osm_direct.dart';
 import '../util.dart';
+import '../theme.dart';
 import '../widgets/common.dart';
 import 'txn_screen.dart';
 
@@ -40,6 +41,7 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
   final Set<String> _selected = {};
   bool _loading = true, _busy = false;
   Object? _error;
+  int _page = 0; // 0 location & establishment · 1 site details · 2 purpose & confirm
 
   // live location
   StreamSubscription<Position>? _gpsSub;
@@ -180,11 +182,7 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
       showMsg(context, 'Choose the establishment, or "Other" to type it', error: true);
       return;
     }
-    if (!_form.currentState!.validate()) return;
-    if (_selected.isEmpty) {
-      showMsg(context, 'Choose at least one test', error: true);
-      return;
-    }
+    if (_form.currentState?.validate() == false) return;
     final p = _chosenPlace;
     setState(() => _busy = true);
     try {
@@ -192,14 +190,14 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
         for (final e in _c.entries) e.key: e.value.text.trim(),
         'purpose': _purpose,
         'evidenceMode': Edition.evidenceMode,
-        'tests': _selected.toList(),
         'siteGps': {'lat': fix.lat, 'lng': fix.lng, 'accuracy': fix.acc, 'mocked': fix.mocked},
         'place': p == null
             ? {'source': 'manual'}
             : {'source': 'osm', 'ref': p['ref'], 'category': p['category'], 'distanceM': p['distanceM']},
       }) as Map);
       if (!mounted) return;
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => TxnScreen(txnId: t['id'] as String)));
+      // straight on to the first collection point
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => TxnScreen(txnId: t['id'] as String, addPointFirst: true)));
     } catch (e) {
       if (mounted) showMsg(context, e, error: true);
     } finally {
@@ -307,62 +305,101 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
     );
   }
 
+  bool _pageOk({bool tell = false}) {
+    void say(String m) {
+      if (tell) showMsg(context, m, error: true);
+    }
+
+    if (_page == 0) {
+      final fix = _fix;
+      if (fix == null) {
+        say('Waiting for the live GPS location of the site');
+        return false;
+      }
+      if (fix.acc > AppConfig.gpsMaxAccuracyM) {
+        say('GPS accuracy is ±${fix.acc.round()} m. Move to open sky and wait for ±${AppConfig.gpsMaxAccuracyM.round()} m or better.');
+        return false;
+      }
+      if (_placeChoice == null) {
+        say('Choose the establishment, or "Other" to type it');
+        return false;
+      }
+    }
+    if (_form.currentState?.validate() == false) return false;
+    return true;
+  }
+
+  static const _titles = ['Location & establishment', 'Site details', 'Purpose & confirm'];
+
+  Widget _pageBody() => switch (_page) {
+        0 => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_locationCard(), _establishmentCard()]),
+        1 => SectionCard(
+            title: 'Site details',
+            icon: Icons.apartment_outlined,
+            child: Column(children: [
+              _field('ownerName', 'Owner / occupier / contact person'),
+              _field('ownerMobile', 'Contact mobile', type: TextInputType.phone, maxLength: 10),
+              _field('village', 'Village / locality', required: true),
+              _field('district', 'District / city', required: true),
+              _field('address', 'Address / landmark', maxLines: 2),
+            ]),
+          ),
+        _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            SectionCard(
+              title: 'Purpose of the visit',
+              icon: Icons.flag_outlined,
+              child: DropdownButtonFormField<String>(
+                value: _purpose,
+                isExpanded: true,
+                decoration: const InputDecoration(labelText: 'Purpose'),
+                items: [for (final p in _purposes) DropdownMenuItem(value: p, child: Text(p))],
+                onChanged: (v) => setState(() => _purpose = v),
+              ),
+            ),
+            SectionCard(
+              title: 'Check before creating',
+              icon: Icons.fact_check_outlined,
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                KV('Establishment', _chosenPlace?['name'] as String? ?? _c['siteName']!.text.trim()),
+                KV('Location', _fix == null ? '—' : '${_fix!.lat.toStringAsFixed(6)}, ${_fix!.lng.toStringAsFixed(6)} ±${_fix!.acc.round()} m'),
+                KV('Contact', [_c['ownerName']!.text.trim(), _c['ownerMobile']!.text.trim()].where((x) => x.isNotEmpty).join(' · ')),
+                KV('Place', [_c['village']!.text.trim(), _c['district']!.text.trim()].where((x) => x.isNotEmpty).join(', ')),
+                KV('Evidence', Edition.isPhoto ? 'Photo process (no video)' : 'Video process'),
+                const SizedBox(height: 8),
+                const Text('Next you add collection points – each with its own location and the tests taken there.', style: TextStyle(color: Gov.muted)),
+              ]),
+            ),
+          ]),
+      };
+
   @override
   Widget build(BuildContext context) {
+    final last = _page == _titles.length - 1;
     return Scaffold(
-      appBar: PbBar(title: const Text('New sample collection')),
+      appBar: PbBar(title: const Text('New collection')),
       body: AsyncBody(
         loading: _loading,
         error: _error,
         onRetry: _load,
         builder: () => Form(
           key: _form,
-          child: ListView(padding: const EdgeInsets.all(16), children: [
-            Card(
-              color: Edition.isPhoto ? const Color(0xFFE7F0FF) : const Color(0xFFFFF1E8),
-              child: ListTile(
-                leading: Icon(Edition.isPhoto ? Icons.photo_camera : Icons.videocam, color: Edition.isPhoto ? const Color(0xFF13286B) : const Color(0xFFF26A1B)),
-                title: Text(Edition.isPhoto ? 'Photo evidence process' : 'Video evidence process', style: const TextStyle(fontWeight: FontWeight.w800)),
-                subtitle: Text(Edition.isPhoto
-                    ? 'Seven guided, GPS-stamped photos, a numbered seal and a witness – no video.'
-                    : 'Photos, then one continuous in-app video from collection to sealing with labels.'),
-              ),
+          child: Column(children: [
+            WizardHeader(step: _page, titles: _titles),
+            Expanded(child: ListView(padding: pagePad(context), children: [_pageBody()])),
+            WizardButtons(
+              onBack: _page == 0 ? null : () => setState(() => _page--),
+              onNext: _busy
+                  ? null
+                  : () {
+                      if (!_pageOk(tell: true)) return;
+                      if (last) {
+                        _save();
+                      } else {
+                        setState(() => _page++);
+                      }
+                    },
+              nextLabel: last ? (_busy ? 'Creating…' : 'Create establishment') : 'Next',
             ),
-            _locationCard(),
-            _establishmentCard(),
-            SectionCard(
-              title: 'Site details',
-              child: Column(children: [
-                _field('ownerName', 'Owner / occupier / contact person'),
-                _field('ownerMobile', 'Contact mobile', type: TextInputType.phone, maxLength: 10),
-                _field('village', 'Village / locality', required: true),
-                _field('district', 'District', required: true),
-                _field('address', 'Address / landmark', maxLines: 2),
-                DropdownButtonFormField<String>(
-                  value: _purpose,
-                  isExpanded: true,
-                  decoration: const InputDecoration(labelText: 'Purpose'),
-                  items: [for (final p in _purposes) DropdownMenuItem(value: p, child: Text(p))],
-                  onChanged: (v) => setState(() => _purpose = v),
-                ),
-              ]),
-            ),
-            SectionCard(
-              title: 'Tests to perform (sub-transactions)',
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                for (final t in _types)
-                  CheckboxListTile(
-                    contentPadding: EdgeInsets.zero,
-                    value: _selected.contains(t['code']),
-                    onChanged: (v) => setState(() => v == true ? _selected.add(t['code'] as String) : _selected.remove(t['code'])),
-                    title: Text(t['name'] as String, style: const TextStyle(fontWeight: FontWeight.w600)),
-                    subtitle: Text(t['description'] as String? ?? ''),
-                  ),
-                const SizedBox(height: 6),
-                Text('Any officer of your region can perform any of these tests. You can add more later.', style: TextStyle(color: Theme.of(context).hintColor)),
-              ]),
-            ),
-            FilledButton(onPressed: _busy ? null : _save, child: Text(_busy ? 'Creating…' : 'Create transaction')),
           ]),
         ),
       ),

@@ -1,4 +1,9 @@
-import 'dotenv/config';
+import dotenv from 'dotenv';
+
+// Settings come from the environment; a local backend/.env and a Render Secret File (/etc/secrets/.env)
+// are read too. Values already set in the environment win.
+dotenv.config({ quiet: true });
+dotenv.config({ path: '/etc/secrets/.env', quiet: true });
 
 const required = (k, fallback) => {
   const v = process.env[k] ?? fallback;

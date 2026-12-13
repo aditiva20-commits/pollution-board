@@ -56,7 +56,7 @@ class _LabPhotoReceiveScreenState extends State<LabPhotoReceiveScreen> {
     final ready = photosDone && _sealNo.text.trim().length >= 3 && _condition != null && (_condition == 'intact' || _remark.text.trim().length >= 5);
     return Scaffold(
       appBar: PbBar(title: Text('Receive · $_code')),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+      body: ListView(padding: pagePad(context), children: [
         SectionCard(
           title: '1 · Photograph the packet',
           icon: Icons.photo_camera_outlined,

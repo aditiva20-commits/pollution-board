@@ -45,17 +45,21 @@ final site = {
   'gps': {'lat': 26.771153, 'lng': 80.880214, 'accuracy': 4.8}, 'place': {'source': 'osm', 'category': 'Factory'}, 'placeSource': 'osm', 'category': 'Factory',
 };
 
-J subRow(String id, String code, String test, String short, String status, {String? officerName, int pending = 0, bool received = false}) =>
-    {'id': id, 'testCode': test, 'testName': testTypes.firstWhere((t) => t['code'] == test)['name'], 'testShort': short, 'sampleCode': code, 'status': status,
+J subRow(String id, String code, String test, String short, String status, {String? officerName, int pending = 0, bool received = false, String? point}) =>
+    {'pointId': point, 'id': id, 'testCode': test, 'testName': testTypes.firstWhere((t) => t['code'] == test)['name'], 'testShort': short, 'sampleCode': code, 'status': status,
       'officer': officerName, 'pendingReprints': pending, 'approvedReprints': 0, 'received': received};
 
 final txn = <String, dynamic>{
   'id': 't1', 'txnNo': 'LKO2612-0042', 'regionCode': 'LKO', 'purpose': 'Consent / compliance monitoring', 'site': site, 'evidenceMode': mode,
   'createdBy': 'Ravi Kumar', 'createdAt': at(0),
   'subs': [
-    subRow('s1', 'LKO2612-0042-EF1', 'EFFLUENT', 'EF', 'in_progress', officerName: 'Ravi Kumar'),
-    subRow('s2', 'LKO2612-0042-GW1', 'GROUND_WATER', 'GW', 'sealed', officerName: 'Priya Sharma'),
-    subRow('s3', 'LKO2612-0042-SL1', 'SOIL', 'SL', 'open'),
+    subRow('s1', 'LKO2612-0042-EF1', 'EFFLUENT', 'EF', 'in_progress', officerName: 'Ravi Kumar', point: 'p1'),
+    subRow('s3', 'LKO2612-0042-SL1', 'SOIL', 'SL', 'open', point: 'p1'),
+    subRow('s2', 'LKO2612-0042-GW1', 'GROUND_WATER', 'GW', 'sealed', officerName: 'Priya Sharma', point: 'p2'),
+  ],
+  'points': [
+    {'id': 'p1', 'seq': 1, 'name': 'Final discharge drain', 'description': 'Outfall behind the ETP, before the open nala', 'gps': {'lat': 26.771198, 'lng': 80.880171, 'accuracy': 4.2, 'mocked': false}},
+    {'id': 'p2', 'seq': 2, 'name': 'Borewell near gate 2', 'description': null, 'gps': {'lat': 26.771512, 'lng': 80.879644, 'accuracy': 5.1, 'mocked': false}},
   ],
 };
 final txns = [
@@ -148,6 +152,7 @@ J sample(String state, {J? user}) {
     'evidenceMode': mode, 'sealNo': sealed ? (user?['role'] == 'lab' && state != 'received' ? null : 'TS-448812') : null,
     'sealNoHidden': sealed && user?['role'] == 'lab' && state != 'received',
     'witness': sealed && photo ? {'name': 'Mohan Lal', 'designation': 'Plant manager', 'mobile': '9876511111'} : null,
+    'point': {'id': 'p1', 'seq': 1, 'name': 'Final discharge drain', 'description': 'Outfall behind the ETP', 'gps': {'lat': 26.771198, 'lng': 80.880171, 'accuracy': 4.2}},
     'testCode': 'EFFLUENT', 'testName': 'Industrial effluent', 'testShort': 'EF', 'testFields': effluentFields,
     'sampleCode': 'LKO2612-0042-EF1', 'status': state == 'open' ? 'open' : sealed ? 'sealed' : 'in_progress', 'step': 1,
     'officer': state == 'open' ? null : {'id': 1, 'name': 'Ravi Kumar', 'empCode': 'PB-OFF-101'},
@@ -192,3 +197,5 @@ J integrity() => {
         {'label': 'Custody log (${photo ? 16 : 14} events, hash-chained)', 'ok': true},
       ],
     };
+
+final filters = {'districts': ['Kanpur Nagar', 'Lucknow', 'Unnao'], 'testTypes': [for (final t in testTypes) {'code': t['code'], 'name': t['name']}]};

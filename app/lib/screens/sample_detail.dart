@@ -58,10 +58,10 @@ class _SampleScreenState extends State<SampleScreen> {
           onRetry: _load,
           builder: () {
             final s = _s!;
-            if (belongsToOtherApp(s)) return ListView(padding: const EdgeInsets.all(16), children: [WrongAppCard(s)]);
+            if (belongsToOtherApp(s)) return ListView(padding: pagePad(context), children: [WrongAppCard(s)]);
             return RefreshIndicator(
               onRefresh: _load,
-              child: ListView(padding: const EdgeInsets.all(16), children: [
+              child: ListView(padding: pagePad(context), children: [
                 SectionCard(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Text('${s['txnNo']} · ${(s['site'] as Map)['name']}, ${(s['site'] as Map)['village']}', style: TextStyle(color: Theme.of(context).hintColor)),

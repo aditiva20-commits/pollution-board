@@ -70,7 +70,7 @@ class _LabScreenState extends State<LabScreen> {
         onRetry: _load,
         builder: () => RefreshIndicator(
           onRefresh: _load,
-          child: ListView(padding: const EdgeInsets.all(16), children: [
+          child: ListView(padding: pagePad(context), children: [
             SectionCard(
               title: 'Find a sample',
               child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [

@@ -2,13 +2,16 @@ import 'package:flutter/material.dart';
 
 import '../api.dart';
 import '../session.dart';
+import '../theme.dart';
 import '../util.dart';
 import '../widgets/common.dart';
+import 'point_screen.dart';
 import 'sub_screen.dart';
 
 class TxnScreen extends StatefulWidget {
   final String txnId;
-  const TxnScreen({super.key, required this.txnId});
+  final bool addPointFirst; // just created: open "add collection point" straight away
+  const TxnScreen({super.key, required this.txnId, this.addPointFirst = false});
   @override
   State<TxnScreen> createState() => _TxnScreenState();
 }
@@ -21,7 +24,16 @@ class _TxnScreenState extends State<TxnScreen> {
   @override
   void initState() {
     super.initState();
-    _load();
+    _load().then((_) {
+      if (widget.addPointFirst && mounted && _t != null && ((_t!['points'] as List?) ?? const []).isEmpty) _addPoint();
+    });
+  }
+
+  Future<void> _addPoint() async {
+    final t = _t;
+    if (t == null) return;
+    final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => PointScreen(txn: t)));
+    if (ok == true) await _load();
   }
 
   Future<void> _load() async {
@@ -39,7 +51,7 @@ class _TxnScreenState extends State<TxnScreen> {
     }
   }
 
-  Future<void> _addTest() async {
+  Future<void> _addTest([String? pointId]) async {
     List<Json> types;
     try {
       types = await Api.I.getList('/test-types');
@@ -60,7 +72,7 @@ class _TxnScreenState extends State<TxnScreen> {
     );
     if (code == null) return;
     try {
-      await Api.I.post('/transactions/${widget.txnId}/subs', {'testCode': code});
+      await Api.I.post('/transactions/${widget.txnId}/subs', {'testCode': code, if (pointId != null) 'pointId': pointId});
       _load();
     } catch (e) {
       if (mounted) showMsg(context, e, error: true);
@@ -77,16 +89,45 @@ class _TxnScreenState extends State<TxnScreen> {
         onRetry: _load,
         builder: () {
           final t = _t!;
-          if (belongsToOtherApp(t)) return ListView(padding: const EdgeInsets.all(16), children: [WrongAppCard(t)]);
+          if (belongsToOtherApp(t)) return ListView(padding: pagePad(context), children: [WrongAppCard(t)]);
           final site = t['site'] as Map;
           final subs = (t['subs'] as List).cast<Map>();
+          final points = ((t['points'] as List?) ?? const []).cast<Map>();
+          final loose = subs.where((s) => s['pointId'] == null).toList();
+          Widget subTile(Map s) => Card(
+                margin: const EdgeInsets.only(bottom: 8),
+                child: ListTile(
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                  leading: CircleAvatar(
+                    backgroundColor: Gov.navySoft,
+                    child: Text(s['testShort'] as String, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13, color: Gov.navy)),
+                  ),
+                  title: Text(s['testName'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
+                  subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(s['sampleCode'] as String),
+                    const SizedBox(height: 4),
+                    Wrap(spacing: 6, runSpacing: 4, children: [
+                      StatusChip.forSub(s),
+                      if ((s['pendingReprints'] as num? ?? 0) > 0) StatusChip('Reprint pending', Colors.orange.shade800),
+                      if ((s['approvedReprints'] as num? ?? 0) > 0) StatusChip('Reprint approved', Colors.blue.shade700),
+                    ]),
+                  ]),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () async {
+                    await Navigator.push(context, MaterialPageRoute(builder: (_) => SubScreen(subId: s['id'] as String)));
+                    if (mounted) _load();
+                  },
+                ),
+              );
           return RefreshIndicator(
             onRefresh: _load,
-            child: ListView(padding: const EdgeInsets.all(16), children: [
+            child: ListView(padding: pagePad(context), children: [
               SectionCard(
                 title: site['name'] as String,
+                icon: Icons.apartment,
+                trailing: ModeBadge(t['evidenceMode'] as String?),
                 child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                  KV('Transaction', t['txnNo'] as String),
+                  KV('Collection no.', t['txnNo'] as String),
                   KV('Purpose', t['purpose'] as String),
                   KV('Owner / contact', [site['owner'], site['ownerMobile']].where((x) => x != null && x != '').join(' · ')),
                   KV('Location', '${site['village']}, ${site['district']}${(site['address'] ?? '') != '' ? '\n${site['address']}' : ''}'),
@@ -94,33 +135,53 @@ class _TxnScreenState extends State<TxnScreen> {
                 ]),
               ),
               Row(children: [
-                Expanded(child: Text('Tests (sub-transactions)', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700))),
-                if (Session.I.isField) TextButton.icon(onPressed: _addTest, icon: const Icon(Icons.add), label: const Text('Add test')),
+                Container(width: 4, height: 20, color: Gov.saffron),
+                const SizedBox(width: 8),
+                Expanded(child: Text('Collection points (${points.length})', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Gov.navy))),
               ]),
-              const SizedBox(height: 6),
-              for (final s in subs)
+              const SizedBox(height: 10),
+              if (points.isEmpty && loose.isEmpty)
                 Card(
-                  margin: const EdgeInsets.only(bottom: 10),
-                  child: ListTile(
-                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-                    leading: CircleAvatar(child: Text(s['testShort'] as String, style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 13))),
-                    title: Text(s['testName'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
-                    subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text(s['sampleCode'] as String),
+                  color: Gov.saffronSoft,
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      const Text('No collection point yet', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5)),
                       const SizedBox(height: 4),
-                      Wrap(spacing: 6, runSpacing: 4, children: [
-                        StatusChip.forSub(s),
-                        if ((s['pendingReprints'] as num? ?? 0) > 0) StatusChip('Reprint pending', Colors.orange.shade800),
-                        if ((s['approvedReprints'] as num? ?? 0) > 0) StatusChip('Reprint approved', Colors.blue.shade700),
-                      ]),
+                      const Text('Add the place where samples are taken – its location and the tests to perform there.'),
+                      if (Session.I.isField) ...[
+                        const SizedBox(height: 12),
+                        FilledButton.icon(onPressed: _addPoint, icon: const Icon(Icons.add_location_alt), label: const Text('Add collection point')),
+                      ],
                     ]),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () async {
-                      await Navigator.push(context, MaterialPageRoute(builder: (_) => SubScreen(subId: s['id'] as String)));
-                      if (mounted) _load();
-                    },
                   ),
                 ),
+              for (final p in points)
+                SectionCard(
+                  title: 'Point ${p['seq']} · ${p['name']}',
+                  icon: Icons.place_outlined,
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                    if ((p['description'] ?? '') != '') Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('${p['description']}')),
+                    Text('GPS ${(p['gps']['lat'] as num).toStringAsFixed(6)}, ${(p['gps']['lng'] as num).toStringAsFixed(6)}'
+                        '${p['gps']['accuracy'] != null ? ' ±${(p['gps']['accuracy'] as num).round()} m' : ''}',
+                        style: const TextStyle(color: Gov.muted, fontSize: 12.5)),
+                    const SizedBox(height: 10),
+                    for (final s in subs.where((s) => s['pointId'] == p['id'])) subTile(s),
+                    if (Session.I.isField)
+                      Align(
+                        alignment: Alignment.centerRight,
+                        child: TextButton.icon(onPressed: () => _addTest(p['id'] as String), icon: const Icon(Icons.add), label: const Text('Add test here')),
+                      ),
+                  ]),
+                ),
+              if (loose.isNotEmpty)
+                SectionCard(
+                  title: points.isEmpty ? 'Tests' : 'Tests without a collection point',
+                  icon: Icons.science_outlined,
+                  child: Column(children: [for (final s in loose) subTile(s)]),
+                ),
+              if (Session.I.isField && (points.isNotEmpty || loose.isNotEmpty))
+                OutlinedButton.icon(onPressed: _addPoint, icon: const Icon(Icons.add_location_alt), label: const Text('Add another collection point')),
             ]),
           );
         },

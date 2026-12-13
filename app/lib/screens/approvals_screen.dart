@@ -89,7 +89,7 @@ class _ApprovalsScreenState extends State<ApprovalsScreen> {
         onRetry: _load,
         builder: () => RefreshIndicator(
           onRefresh: _load,
-          child: ListView(padding: const EdgeInsets.all(16), children: [
+          child: ListView(padding: pagePad(context), children: [
             Text('Waiting for decision', style: Theme.of(context).textTheme.titleMedium?.copyWith(fontWeight: FontWeight.w700)),
             const SizedBox(height: 8),
             if (pending.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Text('No pending requests.')),

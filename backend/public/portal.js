@@ -384,6 +384,7 @@ async function sampleView(code) {
           <dt>Establishment</dt><dd>${esc(s.site.name)}${s.site.category ? ` · ${esc(s.site.category)}` : ''}${s.site.placeSource ? ` <span class="muted small">(${s.site.placeSource !== 'manual' ? 'picked from nearby places' : 'typed by officer'})</span>` : ''}</dd>
           <dt>Site location</dt><dd>${s.site.gps ? `${s.site.gps.lat.toFixed(6)}, ${s.site.gps.lng.toFixed(6)}${s.site.gps.accuracy != null ? ` ±${Math.round(s.site.gps.accuracy)} m` : ''} · <a href="https://www.google.com/maps?q=${s.site.gps.lat},${s.site.gps.lng}" target="_blank" rel="noopener">map</a>` : '—'}</dd>
           <dt>Owner / contact</dt><dd>${esc([s.site.owner, s.site.ownerMobile].filter(Boolean).join(' · ') || '—')}</dd>
+          ${s.point ? `<dt>Collection point</dt><dd>${esc(`#${s.point.seq} ${s.point.name}`)}${s.point.description ? ` – ${esc(s.point.description)}` : ''} · <a href="https://www.google.com/maps?q=${s.point.gps.lat},${s.point.gps.lng}" target="_blank" rel="noopener">map</a></dd>` : ''}
           <dt>Sample point</dt><dd>${s.gps ? `${s.gps.lat.toFixed(6)}, ${s.gps.lng.toFixed(6)} ±${Math.round(s.gps.accuracy)} m · <a href="https://www.google.com/maps?q=${s.gps.lat},${s.gps.lng}" target="_blank" rel="noopener">map</a>` : '—'}</dd>
           ${photoMode ? `<dt>Seal number</dt><dd>${esc(s.sealNo || (s.sealNoHidden ? 'hidden until the lab enters it' : '—'))}</dd>
           <dt>Witness</dt><dd>${s.witness ? esc([s.witness.name, s.witness.designation, s.witness.mobile].filter(Boolean).join(' · ')) : '—'}</dd>`
