@@ -392,7 +392,14 @@ class _HomeScreenState extends State<HomeScreen> {
                     padding: const EdgeInsets.all(32),
                     child: Text(_q.isEmpty && _filterCount == 0 ? 'No collections yet in your region.' : 'No collection matches the search / filters.', textAlign: TextAlign.center),
                   ),
-                for (final t in _txns) _TxnCard(t, onTap: () => _open(TxnScreen(txnId: t['id'] as String))),
+                LayoutBuilder(builder: (_, c) {
+                  // two columns of collection cards on tablets
+                  final cols = c.maxWidth >= 720 ? 2 : 1;
+                  final w = (c.maxWidth - (cols - 1) * 12) / cols;
+                  return Wrap(spacing: 12, children: [
+                    for (final t in _txns) SizedBox(width: w, child: _TxnCard(t, onTap: () => _open(TxnScreen(txnId: t['id'] as String)))),
+                  ]);
+                }),
                 const OfficialFooter(),
               ]),
             ),
