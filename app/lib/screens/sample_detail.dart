@@ -138,7 +138,26 @@ class _SampleDetailViewState extends State<SampleDetailView> {
     final labPhotos = media.where((m) => m['kind'] == 'lab_photo').toList();
     final reprintPhotos = media.where((m) => m['kind'] == 'photo' && m['reprintId'] != null).toList();
 
+    final site = s['site'] as Map;
+    final point = s['point'] as Map?;
+    String join(List<Object?> xs, [String sep = ' · ']) => xs.where((x) => x != null && '$x'.trim().isNotEmpty).join(sep);
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      SectionCard(
+        title: 'Site',
+        icon: Icons.apartment,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Text('${site['name']}', style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 16.5)),
+          if ((site['category'] ?? '') != '') Text('${site['category']}', style: const TextStyle(color: Gov.muted)),
+          const SizedBox(height: 8),
+          KV('Address', join([site['address'], site['village'], site['district']], ', ')),
+          KV('Owner / contact', join([site['owner'], site['ownerMobile']])),
+          KV('Purpose', '${site['purpose'] ?? '—'}'),
+          if (point != null) KV('Collection point', join(['#${point['seq']} ${point['name']}', point['description']], ' – ')),
+          KV('Collection', join([s['txnNo'], site['createdAt'] != null ? fmtDate(site['createdAt']) : null])),
+          if (site['gps'] != null) KV('Site GPS', fmtGeo(Json.from(site['gps'] as Map))),
+        ]),
+      ),
       SectionCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(children: [

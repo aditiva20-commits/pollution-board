@@ -57,6 +57,7 @@ class _HomeScreenState extends State<HomeScreen> {
     try {
       final qp = {
         'mode': Edition.evidenceMode,
+        'limit': '10', // latest 10 – use search / filters to find older ones
         if (_q.isNotEmpty) 'q': _q,
         if (_district != null) 'district': _district!,
         if (_testCode != null) 'testCode': _testCode!,
@@ -267,6 +268,7 @@ class _HomeScreenState extends State<HomeScreen> {
                         child: Text('Services', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 15, color: Gov.navy)),
                       ),
                       GridView(
+                        padding: EdgeInsets.zero, // no inherited status-bar padding (was leaving a blank band)
                         shrinkWrap: true,
                         physics: const NeverScrollableScrollPhysics(),
                         // fixed tile size: 3 per row on phones, more on tablets – no stretched empty space
@@ -283,14 +285,6 @@ class _HomeScreenState extends State<HomeScreen> {
                                 final err = await PendingUploads.I.flushAll();
                                 if (context.mounted) showMsg(context, err ?? 'All evidence uploaded', error: err != null);
                               }),
-                          ServiceTile(Icons.verified_user_outlined, 'How evidence is protected', color: Gov.green, onTap: () => showDialog<void>(
-                                context: context,
-                                builder: (c) => AlertDialog(
-                                  title: const Text('How evidence is protected'),
-                                  content: Text(Edition.isPhoto ? _photoHelp : _videoHelp),
-                                  actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('Close'))],
-                                ),
-                              )),
                         ],
                       ),
                     ]),
@@ -334,7 +328,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   Container(width: 4, height: 20, color: Gov.saffron),
                   const SizedBox(width: 8),
                   const Expanded(child: Text('Sample collections', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16, color: Gov.navy))),
-                  Text('${_txns.length} shown', style: const TextStyle(color: Gov.muted, fontSize: 12.5)),
+                  Text(_q.isEmpty && _filterCount == 0 ? 'Latest ${_txns.length}' : '${_txns.length} found', style: const TextStyle(color: Gov.muted, fontSize: 12.5)),
                 ]),
                 const SizedBox(height: 10),
                 Row(children: [
@@ -410,15 +404,6 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 }
 
-const _videoHelp = 'Each sample is filmed without a break from collection to sealing, inside this app. '
-    'Labels print while the video runs, so the camera never stops. Photos and videos are stamped with GPS and time, '
-    'fingerprinted (SHA-256) on the phone and checked again by the server. The sealed record and the custody log are hash-locked; '
-    'the lab films the packet again on arrival and compares both videos side by side.';
-const _photoHelp = 'Each sample follows seven guided photos taken in this app: site, collection, closed container, sealed packet '
-    'with its seal number, label H, label V, and the witness with the sealed sample. Every photo is stamped with GPS and time and fingerprinted. '
-    'The server only accepts label photos after the label was printed and refuses photos of the open sample after printing, so the order is proven. '
-    'The lab photographs the packet and must find the same seal number.';
-
 class _Tile extends StatelessWidget {
   final IconData icon;
   final String title, subtitle;
@@ -438,40 +423,73 @@ class _Tile extends StatelessWidget {
       );
 }
 
-class _TxnCard extends StatelessWidget {
+class _TxnCard extends StatefulWidget {
   final Json t;
   final VoidCallback onTap;
   const _TxnCard(this.t, {required this.onTap});
   @override
+  State<_TxnCard> createState() => _TxnCardState();
+}
+
+class _TxnCardState extends State<_TxnCard> {
+  bool _open = false;
+  @override
   Widget build(BuildContext context) {
+    final t = widget.t;
     final subs = (t['subs'] as List).cast<Map>();
     final sealed = subs.where((s) => s['status'] == 'sealed').length;
+    final points = ((t['points'] as List?) ?? const []).length;
     final site = t['site'] as Map;
     return Card(
       margin: const EdgeInsets.only(bottom: 10),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: onTap,
+        onTap: widget.onTap,
         child: Padding(
-          padding: const EdgeInsets.all(14),
+          padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
               Text('${t['txnNo']}', style: const TextStyle(fontWeight: FontWeight.w800, color: Gov.navy, letterSpacing: 0.3)),
-              const SizedBox(width: 8),
-              ModeBadge(t['evidenceMode'] as String?),
               const Spacer(),
               Text('$sealed/${subs.length} sealed', style: const TextStyle(fontWeight: FontWeight.w700, color: Gov.green)),
             ]),
             const SizedBox(height: 6),
-            Text('${site['name']}', style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
+            Text('${site['name']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700, fontSize: 15.5)),
             const SizedBox(height: 2),
-            Text('${site['village']}, ${site['district']} · ${t['purpose']} · ${fmtDate(t['createdAt'])}', style: TextStyle(color: Theme.of(context).hintColor)),
-            const SizedBox(height: 8),
-            Wrap(spacing: 6, runSpacing: 6, children: [
-              for (final s in subs) Chip(visualDensity: VisualDensity.compact, label: Text('${s['testName']}'), avatar: Icon(Icons.circle, size: 10, color: s['status'] == 'sealed' ? Gov.green : s['status'] == 'in_progress' ? Gov.saffron : Colors.grey)),
-            ]),
+            Text('${site['village']}, ${site['district']} · ${fmtDate(t['createdAt'])}', style: const TextStyle(color: Gov.muted)),
             const SizedBox(height: 8),
             LinearProgressIndicator(value: subs.isEmpty ? 0 : sealed / subs.length, minHeight: 6, borderRadius: BorderRadius.circular(4), color: Gov.green, backgroundColor: Gov.navySoft),
+            // tests stay folded away until asked for
+            InkWell(
+              borderRadius: BorderRadius.circular(8),
+              onTap: subs.isEmpty ? null : () => setState(() => _open = !_open),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Row(children: [
+                  const Icon(Icons.science_outlined, size: 18, color: Gov.navy),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      subs.isEmpty ? 'No tests yet – open to add a collection point' : '${subs.length} test${subs.length == 1 ? '' : 's'}${points > 0 ? ' · $points point${points == 1 ? '' : 's'}' : ''}',
+                      style: const TextStyle(fontWeight: FontWeight.w700, color: Gov.navy, fontSize: 13.5),
+                    ),
+                  ),
+                  if (subs.isNotEmpty) Icon(_open ? Icons.expand_less : Icons.expand_more, color: Gov.navy),
+                ]),
+              ),
+            ),
+            if (_open)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 6),
+                child: Wrap(spacing: 6, runSpacing: 6, children: [
+                  for (final s in subs)
+                    Chip(
+                      visualDensity: VisualDensity.compact,
+                      label: Text('${s['testName']}'),
+                      avatar: Icon(Icons.circle, size: 10, color: s['status'] == 'sealed' ? Gov.green : s['status'] == 'in_progress' ? Gov.saffron : Colors.grey),
+                    ),
+                ]),
+              ),
           ]),
         ),
       ),

@@ -65,7 +65,7 @@ export function sealPayload(s, photos, videos, prints) {
 }
 
 const SUB_SQL = `
-  SELECT s.*, t.txn_no, t.region_code, t.site_name, t.owner_name, t.owner_mobile, t.village, t.district, t.purpose,
+  SELECT s.*, t.txn_no, t.region_code, t.site_name, t.owner_name, t.owner_mobile, t.village, t.district, t.purpose, t.address AS site_address, t.created_at AS txn_created_at,
          t.site_lat, t.site_lng, t.site_accuracy, t.site_place_source, t.site_category, t.evidence_mode,
          tt.name AS test_name, tt.short AS test_short, tt.fields AS test_fields,
          u.name AS officer_name, u.emp_code AS officer_emp_code,
@@ -122,6 +122,7 @@ export async function subDetail(s) {
   return {
     id: s.id, txnId: s.txn_id, txnNo: s.txn_no, regionCode: s.region_code,
     site: { name: s.site_name, owner: s.owner_name, ownerMobile: s.owner_mobile, village: s.village, district: s.district, purpose: s.purpose,
+      address: s.site_address ?? null, createdAt: iso(s.txn_created_at),
       gps: s.site_lat == null ? null : { lat: s.site_lat, lng: s.site_lng, accuracy: s.site_accuracy }, placeSource: s.site_place_source, category: s.site_category },
     point: s.point_id ? { id: s.point_id, seq: s.point_seq, name: s.point_name, description: s.point_description,
       gps: { lat: s.point_lat, lng: s.point_lng, accuracy: s.point_accuracy } } : null,

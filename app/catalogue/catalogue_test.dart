@@ -152,9 +152,9 @@ void main() {
       }));
   testWidgets('03 home – field officer', (t) => shot(t, '03_home_officer', const HomeScreen(), height: 1250));
   Future<void> pickKanha(WidgetTester t) async {
-    await t.tap(find.byWidgetPredicate((w) => w is DropdownButtonFormField).first);
+    await t.tap(find.byKey(const ValueKey('establishment-picker')));
     await t.pump(const Duration(milliseconds: 500));
-    await t.tap(find.textContaining('Kanha Dyes & Chemicals Pvt. Ltd. ·').last);
+    await t.tap(find.text('Kanha Dyes & Chemicals Pvt. Ltd.').last);
     await t.pump(const Duration(milliseconds: 500));
   }
 
@@ -195,12 +195,12 @@ void main() {
       }));
   testWidgets('07d collection – tablet', (t) => shot(t, '07d_collection_tablet', const TxnScreen(txnId: 't1'), width: 800, height: 1280, dpr: 2));
   testWidgets('05 nearby establishments list', (t) => shot(t, '05_nearby_establishments', const NewTxnScreen(), act: (t) async {
-        await t.tap(find.byWidgetPredicate((w) => w is DropdownButtonFormField).first);
+        await t.tap(find.byKey(const ValueKey('establishment-picker')));
       }));
   testWidgets('06 other establishment typed in', (t) => shot(t, '06_other_establishment', const NewTxnScreen(), height: 1100, act: (t) async {
-        await t.tap(find.byWidgetPredicate((w) => w is DropdownButtonFormField).first);
+        await t.tap(find.byKey(const ValueKey('establishment-picker')));
         await t.pump(const Duration(milliseconds: 500));
-        await t.tap(find.text('Other – type the establishment').last);
+        await t.tap(find.text('Other – not in this list').last);
         await t.pump(const Duration(milliseconds: 500));
         await t.enterText(find.byType(TextFormField).first, 'Shiv Shakti Electroplating Works (unregistered unit)');
       }));

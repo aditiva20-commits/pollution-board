@@ -245,6 +245,97 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
     );
   }
 
+  static IconData _placeIcon(String c) {
+    final x = c.toLowerCase();
+    if (x.contains('factory') || x.contains('manufactur') || x.contains('industr') || x.contains('works')) return Icons.factory_outlined;
+    if (x.contains('water') || x.contains('treatment')) return Icons.water_drop_outlined;
+    if (x.contains('apartment') || x.contains('housing') || x.contains('residen')) return Icons.apartment_outlined;
+    if (x.contains('hospital') || x.contains('clinic') || x.contains('therap') || x.contains('pharm')) return Icons.local_hospital_outlined;
+    if (x.contains('hotel') || x.contains('guest') || x.contains('restaurant') || x.contains('food')) return Icons.restaurant_outlined;
+    if (x.contains('store') || x.contains('shop') || x.contains('market') || x.contains('salon')) return Icons.storefront_outlined;
+    if (x.contains('fuel') || x.contains('gas')) return Icons.local_gas_station_outlined;
+    if (x.contains('school') || x.contains('college') || x.contains('university')) return Icons.school_outlined;
+    return Icons.place_outlined;
+  }
+
+  /// Establishments as a searchable list in a bottom sheet (name, type, distance) instead of a long dropdown.
+  Future<void> _pickPlace() async {
+    var q = '';
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      constraints: const BoxConstraints(maxWidth: 720),
+      builder: (c) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.7,
+        minChildSize: 0.4,
+        maxChildSize: 0.92,
+        builder: (c, scroll) => StatefulBuilder(
+          builder: (c, set) {
+            final list = _places.where((p) => q.isEmpty || '${p['name']} ${p['category']}'.toLowerCase().contains(q.toLowerCase())).toList();
+            return Column(children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
+                child: Row(children: [
+                  const Expanded(child: Text('Choose the establishment', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Gov.navy))),
+                  Text('${_places.length} nearby', style: const TextStyle(color: Gov.muted)),
+                ]),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+                child: TextField(
+                  decoration: const InputDecoration(prefixIcon: Icon(Icons.search), hintText: 'Search name or type', isDense: true),
+                  onChanged: (v) => set(() => q = v.trim()),
+                ),
+              ),
+              Expanded(
+                child: ListView.separated(
+                  controller: scroll,
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 16),
+                  itemCount: list.length + 1,
+                  separatorBuilder: (_, __) => const SizedBox(height: 6),
+                  itemBuilder: (_, i) {
+                    if (i == list.length) {
+                      return Card(
+                        margin: EdgeInsets.zero,
+                        color: Gov.saffronSoft,
+                        child: ListTile(
+                          leading: const CircleAvatar(backgroundColor: Gov.saffron, foregroundColor: Colors.white, child: Icon(Icons.edit)),
+                          title: const Text('Other – not in this list', style: TextStyle(fontWeight: FontWeight.w800)),
+                          subtitle: const Text('Type the establishment name yourself'),
+                          onTap: () => Navigator.pop(c, _other),
+                        ),
+                      );
+                    }
+                    final p = list[i];
+                    final sel = p['ref'] == _placeChoice;
+                    return Card(
+                      margin: EdgeInsets.zero,
+                      color: sel ? Gov.greenSoft : null,
+                      child: ListTile(
+                        leading: CircleAvatar(backgroundColor: Gov.navySoft, foregroundColor: Gov.navy, child: Icon(_placeIcon('${p['category']}'))),
+                        title: Text('${p['name']}', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
+                        subtitle: Text('${p['category']}${(p['address'] ?? '') != '' ? ' · ${p['address']}' : ''}', maxLines: 1, overflow: TextOverflow.ellipsis),
+                        trailing: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                          decoration: BoxDecoration(color: Gov.navySoft, borderRadius: BorderRadius.circular(20)),
+                          child: Text('${p['distanceM']} m', style: const TextStyle(fontWeight: FontWeight.w700, color: Gov.navy, fontSize: 12.5)),
+                        ),
+                        onTap: () => Navigator.pop(c, p['ref'] as String),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            ]);
+          },
+        ),
+      ),
+    );
+    if (picked != null) _choose(picked);
+  }
+
   Widget _establishmentCard() {
     final f = _fix;
     final waiting = f == null || f.acc > AppConfig.gpsMaxAccuracyM;
@@ -258,26 +349,28 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
               onPressed: f == null || waiting ? null : () => _lookup(f),
             ),
       child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        DropdownButtonFormField<String>(
-          value: _placeChoice,
-          isExpanded: true,
-          decoration: InputDecoration(
-            labelText: 'Establishment near this location *',
-            helperText: waiting
-                ? 'Nearby places load once the GPS fix is good'
-                : _places.isEmpty && !_placesLoading
-                    ? 'No named places found within ${_radius >= 1000 ? '${_radius ~/ 1000} km' : '$_radius m'} – choose Other'
-                    : '${_places.length} places within ${_radius >= 1000 ? '${_radius ~/ 1000} km' : '$_radius m'}, nearest first',
+        InkWell(
+          key: const ValueKey('establishment-picker'),
+          borderRadius: BorderRadius.circular(12),
+          onTap: waiting && _places.isEmpty ? null : _pickPlace,
+          child: InputDecorator(
+            isEmpty: _placeChoice == null,
+            decoration: InputDecoration(
+              labelText: 'Establishment near this location *',
+              hintText: waiting ? 'Waiting for GPS…' : 'Tap to choose',
+              prefixIcon: const Icon(Icons.apartment_outlined),
+              suffixIcon: const Icon(Icons.expand_more),
+              helperText: waiting
+                  ? 'Nearby places load once the GPS fix is good'
+                  : _places.isEmpty && !_placesLoading
+                      ? 'No named places found within ${_radius >= 1000 ? '${_radius ~/ 1000} km' : '$_radius m'} – choose Other'
+                      : '${_places.length} places within ${_radius >= 1000 ? '${_radius ~/ 1000} km' : '$_radius m'}, nearest first',
+            ),
+            child: _placeChoice == null
+                ? null
+                : Text(_placeChoice == _other ? 'Other – typed below' : '${_chosenPlace?['name'] ?? ''}',
+                    maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w700)),
           ),
-          items: [
-            for (final p in _places)
-              DropdownMenuItem(
-                value: p['ref'] as String,
-                child: Text('${p['name']} · ${p['category']} · ${p['distanceM']} m', overflow: TextOverflow.ellipsis),
-              ),
-            const DropdownMenuItem(value: _other, child: Text('Other – type the establishment', style: TextStyle(fontWeight: FontWeight.w700))),
-          ],
-          onChanged: _choose,
         ),
         if (_placesError != null) Padding(padding: const EdgeInsets.only(top: 8), child: FlagBox(_placesError!)),
         if (!waiting && _radius < 2000)
