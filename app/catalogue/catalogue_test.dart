@@ -153,9 +153,13 @@ void main() {
   testWidgets('03 home – field officer', (t) => shot(t, '03_home_officer', const HomeScreen(), height: 1250));
   Future<void> pickKanha(WidgetTester t) async {
     await t.tap(find.byKey(const ValueKey('establishment-picker')));
-    await t.pump(const Duration(milliseconds: 500));
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 300)); // let the sheet finish sliding in
+    }
     await t.tap(find.text('Kanha Dyes & Chemicals Pvt. Ltd.').last);
-    await t.pump(const Duration(milliseconds: 500));
+    for (var i = 0; i < 4; i++) {
+      await t.pump(const Duration(milliseconds: 300));
+    }
   }
 
   testWidgets('03b home – filters', (t) => shot(t, '03b_home_filters', const HomeScreen(), act: (t) async {
@@ -199,7 +203,9 @@ void main() {
       }));
   testWidgets('06 other establishment typed in', (t) => shot(t, '06_other_establishment', const NewTxnScreen(), height: 1100, act: (t) async {
         await t.tap(find.byKey(const ValueKey('establishment-picker')));
-        await t.pump(const Duration(milliseconds: 500));
+        for (var i = 0; i < 6; i++) {
+          await t.pump(const Duration(milliseconds: 300));
+        }
         await t.tap(find.text('Other – not in this list').last);
         await t.pump(const Duration(milliseconds: 500));
         await t.enterText(find.byType(TextFormField).first, 'Shiv Shakti Electroplating Works (unregistered unit)');
