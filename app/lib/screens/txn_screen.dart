@@ -18,6 +18,7 @@ class TxnScreen extends StatefulWidget {
 
 class _TxnScreenState extends State<TxnScreen> {
   Json? _t;
+  final Set<String> _openPoints = {}; // collection points are folded until tapped
   bool _loading = true;
   Object? _error;
 
@@ -157,23 +158,61 @@ class _TxnScreenState extends State<TxnScreen> {
                   ),
                 ),
               for (final p in points)
-                SectionCard(
-                  title: 'Point ${p['seq']} · ${p['name']}',
-                  icon: Icons.place_outlined,
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-                    if ((p['description'] ?? '') != '') Padding(padding: const EdgeInsets.only(bottom: 6), child: Text('${p['description']}')),
-                    Text('GPS ${(p['gps']['lat'] as num).toStringAsFixed(6)}, ${(p['gps']['lng'] as num).toStringAsFixed(6)}'
-                        '${p['gps']['accuracy'] != null ? ' ±${(p['gps']['accuracy'] as num).round()} m' : ''}',
-                        style: const TextStyle(color: Gov.muted, fontSize: 12.5)),
-                    const SizedBox(height: 10),
-                    for (final s in subs.where((s) => s['pointId'] == p['id'])) subTile(s),
-                    if (Session.I.isField)
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: TextButton.icon(onPressed: () => _addTest(p['id'] as String), icon: const Icon(Icons.add), label: const Text('Add test here')),
+                Builder(builder: (context) {
+                  final id = p['id'] as String;
+                  final open = _openPoints.contains(id);
+                  final ps = subs.where((s) => s['pointId'] == id).toList();
+                  final done = ps.where((s) => s['status'] == 'sealed').length;
+                  return Card(
+                    clipBehavior: Clip.antiAlias,
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                      InkWell(
+                        onTap: () => setState(() => open ? _openPoints.remove(id) : _openPoints.add(id)),
+                        child: Container(
+                          decoration: BoxDecoration(
+                            color: open ? Gov.navySoft : null,
+                            border: const Border(left: BorderSide(color: Gov.saffron, width: 4)),
+                          ),
+                          padding: const EdgeInsets.fromLTRB(14, 12, 10, 12),
+                          child: Row(children: [
+                            CircleAvatar(
+                              radius: 17,
+                              backgroundColor: Gov.navy,
+                              child: Text('${p['seq']}', style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w800)),
+                            ),
+                            const SizedBox(width: 12),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text('${p['name']}', maxLines: 2, overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontWeight: FontWeight.w800, fontSize: 15.5, color: Gov.navy)),
+                                const SizedBox(height: 2),
+                                Text('${ps.length} test${ps.length == 1 ? '' : 's'} · $done sealed', style: const TextStyle(color: Gov.muted, fontSize: 13)),
+                              ]),
+                            ),
+                            Icon(open ? Icons.expand_less : Icons.expand_more, color: Gov.navy),
+                          ]),
+                        ),
                       ),
-                  ]),
-                ),
+                      if (open)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(14, 10, 14, 6),
+                          child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                            if ((p['description'] ?? '') != '') Padding(padding: const EdgeInsets.only(bottom: 4), child: Text('${p['description']}')),
+                            Text('GPS ${(p['gps']['lat'] as num).toStringAsFixed(6)}, ${(p['gps']['lng'] as num).toStringAsFixed(6)}'
+                                '${p['gps']['accuracy'] != null ? ' ±${(p['gps']['accuracy'] as num).round()} m' : ''}',
+                                style: const TextStyle(color: Gov.muted, fontSize: 12.5)),
+                            const SizedBox(height: 10),
+                            for (final s in ps) subTile(s),
+                            if (Session.I.isField)
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: TextButton.icon(onPressed: () => _addTest(id), icon: const Icon(Icons.add), label: const Text('Add test here')),
+                              ),
+                          ]),
+                        ),
+                    ]),
+                  );
+                }),
               if (loose.isNotEmpty)
                 SectionCard(
                   title: points.isEmpty ? 'Tests' : 'Tests without a collection point',
