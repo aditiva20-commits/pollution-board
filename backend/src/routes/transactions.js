@@ -14,14 +14,14 @@ r.get('/test-types', ah(async (_req, res) => {
 const PURPOSES = ['Routine survey', 'Complaint', 'Consent / compliance monitoring', 'Enforcement', 'Research', 'Court directed'];
 r.get('/purposes', (_req, res) => res.json(PURPOSES));
 
-async function createSub(client, txn, testCode, actorId, pointId = null) {
+async function createSub(client, txn, testCode, actorId, pointId = null, pointsRequired = false) {
   const t = (await client.query('SELECT code, short FROM test_types WHERE code=$1 AND active', [testCode])).rows[0];
   if (!t) throw bad(`Unknown test type ${testCode}`);
   await client.query('SELECT 1 FROM transactions WHERE id=$1 FOR UPDATE', [txn.id]);
   const n = (await client.query('SELECT count(*)::int AS n FROM sub_transactions WHERE txn_id=$1 AND test_code=$2', [txn.id, testCode])).rows[0].n + 1;
   const code = `${txn.txn_no}-${t.short}${n}`;
-  const s = (await client.query('INSERT INTO sub_transactions (txn_id, test_code, sample_code, point_id) VALUES ($1,$2,$3,$4) RETURNING id',
-    [txn.id, testCode, code, pointId])).rows[0];
+  const s = (await client.query('INSERT INTO sub_transactions (txn_id, test_code, sample_code, point_id, points_required) VALUES ($1,$2,$3,$4,$5) RETURNING id',
+    [txn.id, testCode, code, pointId, pointsRequired])).rows[0];
   await appendEvent(client, s.id, actorId, 'created', `Test ${code} created${pointId ? ' at a collection point' : ''}`);
   return s.id;
 }
@@ -32,11 +32,12 @@ const listSql = `
       'sampleCode', s.sample_code, 'status', s.status, 'officer', ou.name,
       'pendingReprints', (SELECT count(*) FROM reprint_requests rr WHERE rr.sub_id=s.id AND rr.status='pending'),
       'approvedReprints', (SELECT count(*) FROM reprint_requests rr WHERE rr.sub_id=s.id AND rr.status='approved'),
-      'received', EXISTS(SELECT 1 FROM lab_receipts l WHERE l.sub_id=s.id), 'pointId', s.point_id)
+      'received', EXISTS(SELECT 1 FROM lab_receipts l WHERE l.sub_id=s.id), 'pointId', s.point_id,
+      'pointCount', (SELECT count(*) FROM collection_points cp WHERE cp.sub_id=s.id))
       ORDER BY s.created_at) FILTER (WHERE s.id IS NOT NULL), '[]') AS subs,
     (SELECT coalesce(json_agg(json_build_object('id', p.id, 'seq', p.seq, 'name', p.name, 'description', p.description,
        'gps', json_build_object('lat', p.lat, 'lng', p.lng, 'accuracy', p.accuracy, 'mocked', p.mocked), 'createdAt', p.created_at) ORDER BY p.seq), '[]')
-     FROM collection_points p WHERE p.txn_id=t.id) AS points
+     FROM collection_points p WHERE p.txn_id=t.id AND p.sub_id IS NULL) AS points
   FROM transactions t
   JOIN users u ON u.id=t.created_by
   LEFT JOIN sub_transactions s ON s.txn_id=t.id
@@ -135,10 +136,8 @@ r.post('/transactions', requireRole('officer', 'supervisor'), ah(async (req, res
       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19) RETURNING id, txn_no`,
     [txnNo, region, purpose, site.name, site.owner, site.mobile, site.village, site.district, site.address, req.user.id,
       gps.lat, gps.lng, gps.accuracy, gps.mocked, placeSource, placeRef, placeCategory, placeDist, mode])).rows[0];
-    if (tests.length) {
-      const p = await insertPoint(c, t.id, { name: 'Collection point 1', description: null, gps }, req.user.id);
-      for (const code of tests) await createSub(c, t, code, req.user.id, p.id);
-    }
+    // current app: every test gets its own collection points (b.pointsPerTest); older app versions do not send it
+    for (const code of tests) await createSub(c, t, code, req.user.id, null, b.pointsPerTest === true);
     return t.id;
   });
   const { rows } = await query(`${listSql} WHERE t.id=$1 GROUP BY t.id, u.name`, [id]);
@@ -147,7 +146,7 @@ r.post('/transactions', requireRole('officer', 'supervisor'), ah(async (req, res
 
 async function insertPoint(c, txnId, p, userId) {
   await c.query('SELECT 1 FROM transactions WHERE id=$1 FOR UPDATE', [txnId]);
-  const seq = (await c.query('SELECT coalesce(max(seq),0)+1 AS n FROM collection_points WHERE txn_id=$1', [txnId])).rows[0].n;
+  const seq = (await c.query('SELECT coalesce(max(seq),0)+1 AS n FROM collection_points WHERE txn_id=$1 AND sub_id IS NULL', [txnId])).rows[0].n;
   return (await c.query(`INSERT INTO collection_points (txn_id, seq, name, description, lat, lng, accuracy, mocked, created_by)
     VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id, seq`,
   [txnId, seq, p.name || `Collection point ${seq}`, p.description, p.gps.lat, p.gps.lng, p.gps.accuracy, !!p.gps.mocked, userId])).rows[0];
@@ -175,6 +174,18 @@ r.post('/transactions/:id/points', requireRole('officer', 'supervisor'), ah(asyn
   res.status(201).json(txnOut(rows[0]));
 }));
 
+// Tests to perform at an establishment (several at once)
+r.post('/transactions/:id/tests', requireRole('officer', 'supervisor'), ah(async (req, res) => {
+  const t = (await query('SELECT id, txn_no, region_code FROM transactions WHERE id=$1', [req.params.id])).rows[0];
+  if (!t) throw notFound('Transaction not found');
+  assertRegion(req.user, t.region_code);
+  const tests = Array.isArray(req.body.tests) ? [...new Set(req.body.tests.map(String))] : [];
+  if (!tests.length) throw bad('Choose at least one test');
+  await tx(async (c) => { for (const code of tests) await createSub(c, t, code, req.user.id, null, true); });
+  const { rows } = await query(`${listSql} WHERE t.id=$1 GROUP BY t.id, u.name`, [t.id]);
+  res.status(201).json(txnOut(rows[0]));
+}));
+
 r.post('/transactions/:id/subs', requireRole('officer', 'supervisor'), ah(async (req, res) => {
   const t = (await query('SELECT id, txn_no, region_code FROM transactions WHERE id=$1', [req.params.id])).rows[0];
   if (!t) throw notFound('Transaction not found');
@@ -185,7 +196,7 @@ r.post('/transactions/:id/subs', requireRole('officer', 'supervisor'), ah(async 
     if (!p) throw bad('Unknown collection point');
     pointId = p.id;
   }
-  const subId = await tx((c) => createSub(c, t, String(req.body.testCode || ''), req.user.id, pointId));
+  const subId = await tx((c) => createSub(c, t, String(req.body.testCode || ''), req.user.id, pointId, req.body.pointsPerTest === true));
   res.status(201).json({ id: subId });
 }));
 

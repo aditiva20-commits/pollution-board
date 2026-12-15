@@ -39,7 +39,11 @@ export async function verifyChain(subId) {
 }
 
 /** The exact record whose SHA-256 becomes the seal hash. */
-export function sealPayload(s, photos, videos, prints) {
+// Collection points (own GPS + photo) are part of the sealed record when the test has any.
+const pointsPart = (points) => (points && points.length
+  ? { points: points.map((p) => [p.seq, p.name, p.lat, p.lng, p.accuracy, p.photo_sha]) } : {});
+
+export function sealPayload(s, photos, videos, prints, points = []) {
   if (isPhotoMode(s)) {
     const st = stagePhotos(photos);
     return canonical({
@@ -51,6 +55,7 @@ export function sealPayload(s, photos, videos, prints) {
       labels: prints.map((p) => [p.copy, iso(p.printed_at)]),
       sealNo: s.seal_no, witness: s.witness ?? null,
       checklist: s.checklist, sealedAt: iso(s.sealed_at),
+      ...pointsPart(points),
     });
   }
   return canonical({
@@ -61,6 +66,7 @@ export function sealPayload(s, photos, videos, prints) {
     videos: videos.map((v) => v.sha256),
     labels: prints.map((p) => [p.copy, iso(p.printed_at)]),
     checklist: s.checklist, sealedAt: iso(s.sealed_at),
+    ...pointsPart(points),
   });
 }
 
@@ -92,8 +98,11 @@ export async function evidence(subId, client = { query }) {
   const prints = (await client.query(
     `SELECT p.*, u.name AS printed_by_name FROM label_prints p JOIN users u ON u.id=p.printed_by
      WHERE p.sub_id=$1 ORDER BY p.id`, [subId])).rows;
+  const points = (await client.query(
+    `SELECT cp.*, m.sha256 AS photo_sha FROM collection_points cp LEFT JOIN media m ON m.id=cp.photo_media_id AND m.deleted_at IS NULL
+     WHERE cp.sub_id=$1 ORDER BY cp.seq`, [subId])).rows;
   return {
-    media, prints,
+    media, prints, points,
     // photos that belong to the sealed record (reprint photos taken after sealing are kept separately)
     photos: media.filter((m) => m.kind === 'photo' && !m.reprint_id),
     videos: media.filter((m) => m.kind === 'video'),
@@ -124,6 +133,9 @@ export async function subDetail(s) {
     site: { name: s.site_name, owner: s.owner_name, ownerMobile: s.owner_mobile, village: s.village, district: s.district, purpose: s.purpose,
       address: s.site_address ?? null, createdAt: iso(s.txn_created_at),
       gps: s.site_lat == null ? null : { lat: s.site_lat, lng: s.site_lng, accuracy: s.site_accuracy }, placeSource: s.site_place_source, category: s.site_category },
+    points: ev.points.map((p) => ({ id: p.id, seq: p.seq, name: p.name, description: p.description,
+      gps: { lat: p.lat, lng: p.lng, accuracy: p.accuracy, mocked: p.mocked }, photoId: p.photo_media_id, createdAt: iso(p.created_at) })),
+    pointsRequired: !!s.points_required,
     point: s.point_id ? { id: s.point_id, seq: s.point_seq, name: s.point_name, description: s.point_description,
       gps: { lat: s.point_lat, lng: s.point_lng, accuracy: s.point_accuracy } } : null,
     testCode: s.test_code, testName: s.test_name, testShort: s.test_short, testFields: s.test_fields,

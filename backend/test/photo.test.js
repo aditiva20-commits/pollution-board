@@ -25,12 +25,13 @@ async function call(token, method, path, body) {
   const res = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined });
   return { status: res.status, data: await res.json() };
 }
-async function photo(token, subId, stage, { kind = 'photo', gps = { lat: 26.8711, lng: 80.9302, accuracy: 6 }, reprintId } = {}) {
+async function photo(token, subId, stage, { kind = 'photo', gps = { lat: 26.8711, lng: 80.9302, accuracy: 6 }, reprintId, extra = {} } = {}) {
   const bytes = crypto.randomBytes(3000);
   const fd = new FormData();
   fd.append('kind', kind); fd.append('sha256', sha(bytes)); fd.append('capturedAt', new Date().toISOString());
   fd.append('meta', JSON.stringify({ stage, gps }));
   if (reprintId) fd.append('reprintId', reprintId);
+  for (const [k, v] of Object.entries(extra)) fd.append(k, v);
   fd.append('file', new Blob([bytes], { type: 'image/jpeg' }), 'p.jpg');
   const res = await fetch(`${base}/subs/${subId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
   return { status: res.status, data: await res.json() };
@@ -45,6 +46,10 @@ test('photo-only collection: staged photos, seal number, witness, lab check', as
   await call(ravi, 'POST', `/subs/${sub.id}/claim`);
   assert.equal((await call(ravi, 'PUT', `/subs/${sub.id}/details`, { fields: { depthCm: '15', landUse: 'Industrial premises', pattern: 'Grab', cores: '5', suspected: '', weightG: '500' } })).status, 200);
   await call(ravi, 'PUT', `/subs/${sub.id}/location`, { lat: 26.8712, lng: 80.9301, accuracy: 5 });
+  // a collection point with its photo becomes part of the sealed record
+  const cp = await call(ravi, 'POST', `/subs/${sub.id}/points`, { name: 'Drain outfall', gps: { lat: 26.8712, lng: 80.9302, accuracy: 4 } });
+  assert.equal(cp.status, 201, JSON.stringify(cp.data));
+  assert.equal((await photo(ravi, sub.id, 'point', { kind: 'point_photo', extra: { pointId: cp.data.points[0].id } })).status, 201);
 
   // no video in this process
   const vb = crypto.randomBytes(1000); const fd = new FormData(); fd.append('kind', 'video'); fd.append('sha256', sha(vb)); fd.append('file', new Blob([vb], { type: 'video/mp4' }), 'v.mp4');
@@ -71,6 +76,7 @@ test('photo-only collection: staged photos, seal number, witness, lab check', as
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.status, 'sealed'); assert.equal(r.data.sealNo, 'TS-448812'); assert.equal(r.data.witness.mobile, '9876511111');
   assert.equal(r.data.media.filter((m) => m.kind === 'photo').length, 7, 'the far-away sealed photo was replaced');
+  await assert.rejects(query(`UPDATE collection_points SET name='x' WHERE sub_id=$1`, [sub.id]), /immutable/);
   assert.ok(!r.data.flags.some((f) => /m from the sample point/.test(f)), JSON.stringify(r.data.flags));
   assert.ok(r.data.events.some((e) => /re-taken/.test(e.message)));
 

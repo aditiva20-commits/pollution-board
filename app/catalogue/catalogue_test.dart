@@ -187,15 +187,8 @@ void main() {
         await t.tap(find.text('Next'));
         await t.pump(const Duration(milliseconds: 400));
       }));
-  testWidgets('07b add collection point', (t) => shot(t, '07b_add_point', PointScreen(txn: fx.txn), act: (t) async {
-        await t.enterText(find.byType(TextField).first, 'ETP outlet');
-      }));
-  testWidgets('07c add collection point – tests', (t) => shot(t, '07c_add_point_tests', PointScreen(txn: fx.txn), act: (t) async {
-        await t.enterText(find.byType(TextField).first, 'ETP outlet');
-        await t.tap(find.text('Next'));
-        await t.pump(const Duration(milliseconds: 400));
-        await t.tap(find.text('Industrial effluent'));
-        await t.tap(find.text('Soil'));
+  testWidgets('07b add collection point', (t) => shot(t, '07b_add_point', PointScreen(sub: fx.sample('details')..['points'] = []), act: (t) async {
+        await t.enterText(find.byType(TextField).first, 'ETP outlet chamber');
       }));
   testWidgets('07d collection – tablet', (t) => shot(t, '07d_collection_tablet', const TxnScreen(txnId: 't1'), width: 800, height: 1280, dpr: 2));
   testWidgets('05 nearby establishments list', (t) => shot(t, '05_nearby_establishments', const NewTxnScreen(), act: (t) async {
@@ -210,7 +203,23 @@ void main() {
         await t.pump(const Duration(milliseconds: 500));
         await t.enterText(find.byType(TextFormField).first, 'Shiv Shakti Electroplating Works (unregistered unit)');
       }));
-  testWidgets('07 collection (transaction)', (t) => shot(t, '07_collection', const TxnScreen(txnId: 't1'), height: 1500));
+  testWidgets('07 collection (transaction)', (t) => shot(t, '07_collection', const TxnScreen(txnId: 't1'), height: 1500, state: 'photos', act: (t) async {
+        await t.tap(find.text('Industrial effluent').first);
+      }));
+  testWidgets('04d new collection – tests', (t) => shot(t, '04d_new_collection_tests', const NewTxnScreen(), act: (t) async {
+        await pickKanha(t);
+        await t.tap(find.text('Next'));
+        await t.pump(const Duration(milliseconds: 400));
+        final f = find.byType(TextFormField);
+        await t.enterText(f.at(2), 'Amausi Industrial Area');
+        await t.enterText(f.at(3), 'Lucknow');
+        await t.tap(find.text('Next'));
+        await t.pump(const Duration(milliseconds: 400));
+        await t.tap(find.text('Next'));
+        await t.pump(const Duration(milliseconds: 400));
+        await t.tap(find.text('Industrial effluent'));
+        await t.tap(find.text('Groundwater'));
+      }));
   testWidgets('08 start a test', (t) => shot(t, '08_start_test', const SubScreen(subId: 's1'), state: 'open'));
   testWidgets('09 step 1 details', (t) => shot(t, '09_step1_details', const SubScreen(subId: 's1'), state: 'details', height: 1400));
   testWidgets('10 step 2 location', (t) => shot(t, '10_step2_location', const SubScreen(subId: 's1'), state: 'location'));

@@ -20,9 +20,10 @@ class PhotoCaptureScreen extends StatefulWidget {
   final String stage, title, hint;
   final String kind; // photo | lab_photo
   final String? reprintId;
+  final Map<String, dynamic> extraMeta; // e.g. {'pointId': …} for a collection point photo
   final int step, of;
   const PhotoCaptureScreen({super.key, required this.sub, required this.stage, required this.title, required this.hint,
-      this.kind = 'photo', this.reprintId, this.step = 1, this.of = 1});
+      this.kind = 'photo', this.reprintId, this.extraMeta = const {}, this.step = 1, this.of = 1});
   @override
   State<PhotoCaptureScreen> createState() => _PhotoCaptureScreenState();
 }
@@ -115,7 +116,7 @@ class _PhotoCaptureScreenState extends State<PhotoCaptureScreen> with WidgetsBin
         await File(pic.path).delete();
       } catch (_) {}
       final sha = await Evidence.sha256OfFile(path);
-      final meta = {'stage': widget.stage, if (_fix != null) 'gps': _fix!.toJson()};
+      final meta = {'stage': widget.stage, if (_fix != null) 'gps': _fix!.toJson(), ...widget.extraMeta};
       try {
         await Api.I.upload(subId: subId, kind: widget.kind, path: path, sha256: sha, mime: 'image/jpeg', capturedAt: now, reprintId: widget.reprintId, meta: meta);
         try {

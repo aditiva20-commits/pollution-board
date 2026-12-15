@@ -88,6 +88,57 @@ r.put('/subs/:id/location', ah(async (req, res) => {
   res.json(await subDetail(await getSubRow('s.id', req.params.id, req.user)));
 }));
 
+// ── Collection points of a test: live GPS + one photo each (photo uploaded as kind 'point_photo' with pointId) ──
+r.post('/subs/:id/points', ah(async (req, res) => {
+  if (!field(req)) throw forbidden();
+  const b = req.body || {};
+  const g = b.gps || {};
+  if (g.lat == null || g.lng == null) throw bad('Capture the live GPS location of the collection point');
+  const lat = num(g.lat, { min: -90, max: 90, name: 'Latitude' }), lng = num(g.lng, { min: -180, max: 180, name: 'Longitude' });
+  const acc = g.accuracy == null ? null : num(g.accuracy, { min: 0, max: 100000, name: 'Accuracy' });
+  if (acc != null && acc > config.gpsMaxAccuracyM) throw bad(`GPS accuracy ±${Math.round(acc)} m is too weak (need ±${config.gpsMaxAccuracyM} m)`, 'weak_gps');
+  const name = String(b.name || '').trim().slice(0, 120);
+  const description = String(b.description || '').trim().slice(0, 500) || null;
+  await tx(async (c) => {
+    const s = await lockSub(c, req.params.id, req.user);
+    if (s.status === 'open') {
+      // adding where the sample comes from starts the test for this officer
+      await c.query(`UPDATE sub_transactions SET status='in_progress', officer_id=$2, started_at=now(), step=1 WHERE id=$1`, [s.id, req.user.id]);
+      await appendEvent(c, s.id, req.user.id, 'claimed', `Test started by ${req.user.name} (${req.user.emp_code})`);
+      s.status = 'in_progress'; s.officer_id = req.user.id;
+    }
+    mustOwn(s, req.user);
+    const printed = (await c.query(`SELECT 1 FROM label_prints WHERE sub_id=$1 AND status='sent' LIMIT 1`, [s.id])).rowCount;
+    if (printed) throw conflict('Collection points cannot be added after labels are printed', 'labels_printed');
+    const seq = (await c.query('SELECT coalesce(max(seq),0)+1 AS n FROM collection_points WHERE sub_id=$1', [s.id])).rows[0].n;
+    await c.query(`INSERT INTO collection_points (txn_id, sub_id, seq, name, description, lat, lng, accuracy, mocked, created_by)
+      VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`, [s.txn_id, s.id, seq, name || `Collection point ${seq}`, description, lat, lng, acc, !!g.mocked, req.user.id]);
+    if (s.gps_lat == null) {
+      // the first collection point is the sample point used for the location checks
+      await c.query(`UPDATE sub_transactions SET gps_lat=$2, gps_lng=$3, gps_accuracy=$4, gps_captured_at=now(), gps_mocked=$5 WHERE id=$1`,
+        [s.id, lat, lng, acc ?? 0, !!g.mocked]);
+    }
+    await appendEvent(c, s.id, req.user.id, 'point_added',
+      `Collection point ${seq} “${name || `Collection point ${seq}`}” at ${lat.toFixed(6)}, ${lng.toFixed(6)}${acc != null ? ` ±${Math.round(acc)} m` : ''}${g.mocked ? ' (MOCK)' : ''}`,
+      { data: { seq, lat, lng, acc } });
+  });
+  res.status(201).json(await subDetail(await getSubRow('s.id', req.params.id, req.user)));
+}));
+
+r.delete('/subs/:id/points/:pid', ah(async (req, res) => {
+  await tx(async (c) => {
+    const s = await lockSub(c, req.params.id, req.user); mustOwn(s, req.user);
+    const printed = (await c.query(`SELECT 1 FROM label_prints WHERE sub_id=$1 AND status='sent' LIMIT 1`, [s.id])).rowCount;
+    if (printed) throw conflict('Collection points cannot change after labels are printed', 'labels_printed');
+    const p = (await c.query('SELECT * FROM collection_points WHERE id::text=$1 AND sub_id=$2', [String(req.params.pid), s.id])).rows[0];
+    if (!p) throw notFound('Collection point not found');
+    if (p.photo_media_id) await c.query('UPDATE media SET deleted_at=now() WHERE id=$1', [p.photo_media_id]);
+    await c.query('DELETE FROM collection_points WHERE id=$1', [p.id]);
+    await appendEvent(c, s.id, req.user.id, 'point_removed', `Collection point ${p.seq} “${p.name}” removed`);
+  });
+  res.json(await subDetail(await getSubRow('s.id', req.params.id, req.user)));
+}));
+
 /** Upload one evidence file in a single request (photos, short videos). Large videos use /uploads (resumable). */
 r.post('/subs/:id/media', upload.single('file'), ah(async (req, res) => {
   const f = req.file;
@@ -200,6 +251,9 @@ r.post('/subs/:id/seal', ah(async (req, res) => {
     const s = await lockSub(c, req.params.id, req.user); mustOwn(s, req.user);
     const ev = await evidence(s.id, c);
     if (!s.fields || !Object.keys(s.fields).length) throw conflict('Sample details missing', 'incomplete');
+    if (s.points_required && !ev.points.length) throw conflict('Add at least one collection point (GPS + photo) first', 'incomplete');
+    const noPhoto = ev.points.find((p) => !p.photo_sha);
+    if (noPhoto) throw conflict(`Take the photo of collection point ${noPhoto.seq} “${noPhoto.name}” first`, 'incomplete');
     if (s.gps_lat == null) throw conflict('GPS missing', 'incomplete');
     const photoMode = isPhotoMode(s);
     if (!photoMode) {
@@ -230,7 +284,7 @@ r.post('/subs/:id/seal', ah(async (req, res) => {
       d = distanceM(vg, { lat: s.gps_lat, lng: s.gps_lng });
     }
     const sealedAt = new Date();
-    const payload = sealPayload({ ...s, checklist, sealed_at: sealedAt, seal_no: extra.sealNo, witness: extra.witness }, ev.photos, ev.videos, ev.originalPrints);
+    const payload = sealPayload({ ...s, checklist, sealed_at: sealedAt, seal_no: extra.sealNo, witness: extra.witness }, ev.photos, ev.videos, ev.originalPrints, ev.points);
     const hash = sha256(payload);
     await c.query(`UPDATE sub_transactions SET status='sealed', step=5, checklist=$2, sealed_at=$3, seal_hash=$4,
       video_gps_lat=$5, video_gps_lng=$6, video_gps_accuracy=$7, video_distance_m=$8, seal_no=$9, witness=$10 WHERE id=$1`,

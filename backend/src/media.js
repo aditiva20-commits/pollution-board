@@ -9,10 +9,10 @@ import { store } from './storage.js';
 import { probeVideo, videoIssues } from './mp4.js';
 import { isPhotoMode, checkStagePhoto, retireStage, assertLabCanPhoto, STAGE_LABEL } from './photo.js';
 
-export const KINDS = ['photo', 'video', 'reprint_video', 'lab_video', 'lab_photo'];
+export const KINDS = ['photo', 'video', 'reprint_video', 'lab_video', 'lab_photo', 'point_photo'];
 export const PHOTO_MAX_BYTES = Math.round(Number(process.env.PHOTO_MAX_MB || 3) * 1024 * 1024);
 export const VIDEO_KINDS = new Set(['video', 'reprint_video', 'lab_video']);
-const LABEL = { photo: 'Photo', video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab receiving video', lab_photo: 'Lab receiving photo' };
+const LABEL = { photo: 'Photo', video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab receiving video', lab_photo: 'Lab receiving photo', point_photo: 'Collection point photo' };
 
 /** Throws unless `user` may add a file of `kind` to sample `s` right now. Returns { reprintId }. */
 export async function checkMediaAllowed(c, s, user, kind, fields = {}) {
@@ -20,6 +20,14 @@ export async function checkMediaAllowed(c, s, user, kind, fields = {}) {
   const photoMode = isPhotoMode(s);
   if (photoMode && ['video', 'reprint_video', 'lab_video'].includes(kind)) throw conflict('This collection uses the photo-only process – videos are not part of it', 'photo_mode');
   if (!photoMode && kind === 'lab_photo') throw conflict('This collection uses the video process – record the lab receiving video', 'video_mode');
+  if (kind === 'point_photo') {
+    if (!['officer', 'supervisor'].includes(user.role)) throw forbidden();
+    if (s.status !== 'in_progress') throw conflict(s.status === 'sealed' ? 'This sample is already sealed' : 'Start the test first', 'bad_state');
+    if (s.officer_id !== user.id) throw forbidden('This test is being performed by another officer');
+    const p = (await c.query('SELECT id FROM collection_points WHERE id::text=$1 AND sub_id=$2', [String(fields.pointId || ''), s.id])).rows[0];
+    if (!p) throw bad('Unknown collection point', 'point');
+    return { reprintId: null, pointId: p.id };
+  }
   if (kind === 'lab_photo') {
     assertLabCanPhoto(user, s);
     if ((await c.query('SELECT 1 FROM lab_receipts WHERE sub_id=$1', [s.id])).rowCount) throw conflict('Receipt already recorded', 'bad_state');
@@ -63,7 +71,7 @@ export async function checkMediaAllowed(c, s, user, kind, fields = {}) {
 }
 
 export function checkSize(kind, size, mime) {
-  if (kind === 'photo' || kind === 'lab_photo') {
+  if (kind === 'photo' || kind === 'lab_photo' || kind === 'point_photo') {
     if (mime && !mime.startsWith('image/')) throw bad('Photo must be an image');
     if (size > PHOTO_MAX_BYTES) throw new HttpError(413, `Photo is ${(size / 1048576).toFixed(1)} MB; the limit is ${(PHOTO_MAX_BYTES / 1048576).toFixed(0)} MB`, 'photo_too_large');
   } else {
@@ -94,14 +102,15 @@ export async function acceptFile({ user, subId, kind, tmpPath, mime, originalNam
       let meta = {};
       try { meta = typeof fields.meta === 'string' ? JSON.parse(fields.meta) : (fields.meta || {}); } catch { meta = {}; }
       if (!meta || typeof meta !== 'object' || Array.isArray(meta)) meta = {};
-      const { reprintId } = await checkMediaAllowed(c, s, user, kind, fields);
+      // the app sends the collection point in meta (so queued offline uploads keep it)
+      const { reprintId, pointId } = await checkMediaAllowed(c, s, user, kind, { ...fields, pointId: fields.pointId ?? meta.pointId });
       let retired = 0;
       if (isPhotoMode(s) && (kind === 'photo' || kind === 'lab_photo')) {
         meta = await checkStagePhoto(c, s, kind, { ...meta, reprintId: reprintId || undefined });
         delete meta.reprintId;
         retired = await retireStage(c, s.id, kind, meta.stage, reprintId);
       }
-      const ext = path.extname(originalName || '').slice(0, 8).toLowerCase() || (kind === 'photo' || kind === 'lab_photo' ? '.jpg' : '.mp4');
+      const ext = path.extname(originalName || '').slice(0, 8).toLowerCase() || (['photo', 'lab_photo', 'point_photo'].includes(kind) ? '.jpg' : '.mp4');
       const key = await store(tmpPath, s.id, ext);
       if (probe || issues.length) meta = { ...meta, video: probe, videoIssues: issues };
       const capturedAt = fields.capturedAt ? new Date(fields.capturedAt) : null;
@@ -110,6 +119,12 @@ export async function acceptFile({ user, subId, kind, tmpPath, mime, originalNam
       [s.id, reprintId, kind, hash, size, mime || 'application/octet-stream', key, capturedAt && !isNaN(capturedAt) ? capturedAt : null,
         fields.durationMs ? Math.round(Number(fields.durationMs)) : null, String(fields.source || 'in_app_camera').slice(0, 40), meta, user.id])).rows[0];
       if (kind === 'photo') await c.query('UPDATE sub_transactions SET step=GREATEST(step,3) WHERE id=$1', [s.id]);
+      if (pointId) {
+        // one photo per collection point: a new one replaces the old
+        const old = (await c.query('SELECT photo_media_id FROM collection_points WHERE id=$1', [pointId])).rows[0]?.photo_media_id;
+        if (old) await c.query('UPDATE media SET deleted_at=now() WHERE id=$1', [old]);
+        await c.query('UPDATE collection_points SET photo_media_id=$2 WHERE id=$1', [pointId, m.id]);
+      }
       const stageText = meta.stage && STAGE_LABEL[meta.stage] ? ` – ${STAGE_LABEL[meta.stage]}${retired ? ' (re-taken)' : ''}${meta.distanceM != null ? `, ${meta.distanceM} m from point` : ''}` : '';
       const spec = probe ? ` · ${probe.codec} ${probe.width}×${probe.height} ${probe.fps ?? '?'} fps ${probe.videoKbps ?? '?'} kbit/s` : '';
       await appendEvent(c, s.id, user.id, `${kind}_uploaded`,

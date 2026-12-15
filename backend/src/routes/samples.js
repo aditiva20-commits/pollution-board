@@ -27,7 +27,7 @@ async function integrity(s) {
     items.push({ label: { photo: 'Photo', video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab receiving video', lab_photo: 'Lab receiving photo' }[m.kind] || m.kind, mediaId: m.id, ok, note });
   }
   let sealOk = null;
-  if (s.status === 'sealed') sealOk = sha256(sealPayload(s, ev.photos, ev.videos, ev.originalPrints)) === s.seal_hash;
+  if (s.status === 'sealed') sealOk = sha256(sealPayload(s, ev.photos, ev.videos, ev.originalPrints, ev.points)) === s.seal_hash;
   const chain = await verifyChain(s.id);
   items.push({ label: isPhotoMode(s) ? 'Sealed record (details, GPS, stage photos, seal no., witness, labels)' : 'Sealed record (details, GPS, photos, video, labels)', ok: sealOk === true, note: sealOk === null ? 'not sealed' : sealOk ? null : 'record differs from seal' });
   items.push({ label: `Custody log (${chain.count} events, hash-chained)`, ok: chain.ok, note: chain.ok ? null : `chain broken at event ${chain.brokenAt}` });

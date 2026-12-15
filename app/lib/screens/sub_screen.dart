@@ -8,6 +8,7 @@ import '../util.dart';
 import '../widgets/common.dart';
 import 'sample_detail.dart';
 import 'photo_steps.dart';
+import 'point_screen.dart';
 import 'steps.dart';
 
 /// One sub-transaction (one test sample): the 4-step collection wizard, or the sealed record.
@@ -63,9 +64,12 @@ class _SubScreenState extends State<SubScreen> {
 
   bool get _photoMode => _s?['evidenceMode'] == 'photo';
 
+  // Tests created with the current flow have their own collection points (GPS + photo each) as step 2.
+  bool _pointsFlow(Json s) => s['pointsRequired'] == true || ((s['points'] as List?) ?? const []).isNotEmpty;
+
   int _autoStep(Json s) {
     if ((s['fields'] as Map).isEmpty) return 1;
-    if (s['gps'] == null) return 2;
+    if (_pointsFlow(s) ? !CollectionPoints.complete(s) : s['gps'] == null) return 2;
     if (_photoMode) {
       final m = stagePhotoMap(s);
       return labelsIssued(s) || beforeStages.every((st) => m[st.key] != null) ? 4 : 3;
@@ -166,7 +170,8 @@ class _SubScreenState extends State<SubScreen> {
 
     final auto = _autoStep(s);
     final step = (_viewStep ?? auto).clamp(1, auto);
-    final names = _photoMode ? const ['Details', 'Location', 'Photos', 'Print & seal'] : const ['Details', 'Location', 'Photos', 'Video & seal'];
+    final second = _pointsFlow(s) ? 'Points' : 'Location';
+    final names = _photoMode ? ['Details', second, 'Photos', 'Print & seal'] : ['Details', second, 'Photos', 'Video & seal'];
     return ListView(padding: pagePad(context), children: [
       header,
       pendingBanner,
@@ -192,6 +197,29 @@ class _SubScreenState extends State<SubScreen> {
             await _post('/subs/${widget.subId}/release');
             if (mounted) Navigator.pop(context);
           }),
+        2 when _pointsFlow(s) => SectionCard(
+            title: 'Collection points',
+            icon: Icons.place_outlined,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              CollectionPoints(sub: s, reload: _load),
+              const SizedBox(height: 12),
+              Row(children: [
+                Expanded(child: OutlinedButton(onPressed: () => setState(() => _viewStep = 1), child: const Text('Back'))),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: FilledButton(
+                    onPressed: CollectionPoints.complete(s) ? () => setState(() => _viewStep = 3) : null,
+                    child: const Text('Continue'),
+                  ),
+                ),
+              ]),
+              if (!CollectionPoints.complete(s))
+                const Padding(
+                  padding: EdgeInsets.only(top: 8),
+                  child: Text('Add at least one collection point, each with its photo, to continue.', style: TextStyle(color: Color(0xFF5F6B82), fontSize: 12.5)),
+                ),
+            ]),
+          ),
         2 => LocationStep(sub: s, onSaved: (n) => _update(n), onBack: () => setState(() => _viewStep = 1)),
         3 when _photoMode => StagePhotosStep(sub: s, reload: _load, onNext: () => setState(() => _viewStep = 4), onBack: () => setState(() => _viewStep = 2)),
         3 => PhotosStep(sub: s, onChanged: (n) => _update(n, step: 3), onNext: () => setState(() => _viewStep = 4), onBack: () => setState(() => _viewStep = 2)),

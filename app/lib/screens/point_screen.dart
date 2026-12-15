@@ -9,25 +9,23 @@ import '../services/location_service.dart';
 import '../theme.dart';
 import '../util.dart';
 import '../widgets/common.dart';
+import 'photo_capture_screen.dart';
 
-/// Add a collection point to an establishment, one question at a time:
-///   1. where (live GPS of the point, a short name)  2. which tests are taken here.
+/// Add a collection point to a test: live GPS + a name, then straight to the camera for its photo.
+/// Returns true when the point was saved (with or without its photo).
 class PointScreen extends StatefulWidget {
-  final Json txn;
-  const PointScreen({super.key, required this.txn});
+  final Json sub;
+  const PointScreen({super.key, required this.sub});
   @override
   State<PointScreen> createState() => _PointScreenState();
 }
 
 class _PointScreenState extends State<PointScreen> {
-  int _page = 0;
-  late final _name = TextEditingController(text: 'Collection point ${(((widget.txn['points'] as List?) ?? const []).length) + 1}');
+  late final _name = TextEditingController(text: 'Collection point ${(((widget.sub['points'] as List?) ?? const []).length) + 1}');
   final _desc = TextEditingController();
   GeoFix? _fix;
   String? _gpsError;
   Timer? _gpsTimer;
-  List<Json> _types = [];
-  final Set<String> _selected = {};
   bool _busy = false;
 
   @override
@@ -35,11 +33,6 @@ class _PointScreenState extends State<PointScreen> {
     super.initState();
     _readGps();
     if (!Demo.on) _gpsTimer = Timer.periodic(const Duration(seconds: 6), (_) => _readGps());
-    Api.I.getList('/test-types').then((t) {
-      if (mounted) setState(() => _types = t);
-    }).catchError((Object e) {
-      if (mounted) showMsg(context, e, error: true);
-    });
   }
 
   @override
@@ -53,7 +46,7 @@ class _PointScreenState extends State<PointScreen> {
       final f = await LocationService.current(timeout: const Duration(seconds: 20));
       if (mounted) {
         setState(() {
-          // keep the best (most accurate) fix while the officer stands at the point
+          // keep the most accurate recent fix while the officer stands at the point
           if (_fix == null || f.accuracy <= _fix!.accuracy || DateTime.now().difference(_fix!.at).inSeconds > 30) _fix = f;
           _gpsError = null;
         });
@@ -65,15 +58,19 @@ class _PointScreenState extends State<PointScreen> {
 
   bool get _gpsOk => _fix != null && _fix!.accuracy <= AppConfig.gpsMaxAccuracyM;
 
-  Future<void> _create() async {
+  Future<void> _save() async {
+    if (!_gpsOk) return showMsg(context, 'Wait for a GPS fix of ±${AppConfig.gpsMaxAccuracyM.round()} m or better', error: true);
     setState(() => _busy = true);
     try {
-      await Api.I.post('/transactions/${widget.txn['id']}/points', {
+      final sub = Json.from(await Api.I.post('/subs/${widget.sub['id']}/points', {
         'name': _name.text.trim(),
         'description': _desc.text.trim(),
         'gps': _fix!.toJson(),
-        'tests': _selected.toList(),
-      });
+      }) as Map);
+      final point = Json.from(((sub['points'] as List).last) as Map);
+      if (!mounted) return;
+      _gpsTimer?.cancel();
+      await takePointPhoto(context, sub, point);
       if (mounted) Navigator.pop(context, true);
     } catch (e) {
       if (mounted) showMsg(context, e, error: true);
@@ -82,113 +79,162 @@ class _PointScreenState extends State<PointScreen> {
     }
   }
 
-  Widget _where() {
+  @override
+  Widget build(BuildContext context) {
     final f = _fix;
-    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-      SectionCard(
-        title: 'Location of this collection point',
-        icon: Icons.my_location,
-        trailing: f == null
-            ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
-            : Pill('LIVE', icon: Icons.circle, bg: _gpsOk ? Gov.greenSoft : Gov.saffronSoft, fg: _gpsOk ? Gov.green : Gov.saffron),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('Stand at the exact place where the samples are taken.', style: TextStyle(color: Gov.muted)),
-          const SizedBox(height: 12),
-          if (f == null && _gpsError == null) const Text('Reading GPS…'),
-          if (_gpsError != null) FlagBox(_gpsError!),
-          if (f != null) ...[
-            Text('${f.lat.toStringAsFixed(6)}, ${f.lng.toStringAsFixed(6)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Gov.navy)),
-            const SizedBox(height: 4),
-            Text('Accuracy ±${f.accuracy.round()} m${f.mocked ? ' · MOCK LOCATION' : ''}',
-                style: TextStyle(color: _gpsOk ? Gov.green : Gov.saffron, fontWeight: FontWeight.w700)),
-            if (!_gpsOk) const Text('Waiting for ±100 m or better – move to open sky.', style: TextStyle(color: Gov.muted, fontSize: 12.5)),
-          ],
-          const SizedBox(height: 8),
-          Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: _readGps, icon: const Icon(Icons.refresh), label: const Text('Refresh GPS'))),
-        ]),
-      ),
-      SectionCard(
-        title: 'Name the point',
-        icon: Icons.edit_location_alt_outlined,
-        child: Column(children: [
-          TextField(controller: _name, decoration: const InputDecoration(labelText: 'Point name', hintText: 'e.g. ETP outlet, Borewell 2, Drain behind kitchen')),
-          const SizedBox(height: 12),
-          TextField(controller: _desc, maxLines: 2, decoration: const InputDecoration(labelText: 'Description / landmark (optional)')),
-        ]),
-      ),
-    ]);
+    return Scaffold(
+      appBar: PbBar(title: Text('Collection point · ${widget.sub['testName']}')),
+      body: Column(children: [
+        const WizardHeader(step: 0, titles: ['Location of the point', 'Photo of the point']),
+        Expanded(
+          child: ListView(padding: pagePad(context), children: [
+            SectionCard(
+              title: 'Where is the sample taken?',
+              icon: Icons.my_location,
+              trailing: f == null
+                  ? const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                  : Pill('LIVE', icon: Icons.circle, bg: _gpsOk ? Gov.greenSoft : Gov.saffronSoft, fg: _gpsOk ? Gov.green : Gov.saffron),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                const Text('Stand at the exact spot the sample comes from.', style: TextStyle(color: Gov.muted)),
+                const SizedBox(height: 12),
+                if (f == null && _gpsError == null) const Text('Reading GPS…'),
+                if (_gpsError != null) FlagBox(_gpsError!),
+                if (f != null) ...[
+                  Text('${f.lat.toStringAsFixed(6)}, ${f.lng.toStringAsFixed(6)}', style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800, color: Gov.navy)),
+                  const SizedBox(height: 4),
+                  Text('Accuracy ±${f.accuracy.round()} m${f.mocked ? ' · MOCK LOCATION' : ''}',
+                      style: TextStyle(color: _gpsOk ? Gov.green : Gov.saffron, fontWeight: FontWeight.w700)),
+                  if (!_gpsOk) const Text('Waiting for ±100 m or better – move to open sky.', style: TextStyle(color: Gov.muted, fontSize: 12.5)),
+                ],
+                Align(alignment: Alignment.centerLeft, child: TextButton.icon(onPressed: _readGps, icon: const Icon(Icons.refresh), label: const Text('Refresh GPS'))),
+              ]),
+            ),
+            SectionCard(
+              title: 'Name the point',
+              icon: Icons.edit_location_alt_outlined,
+              child: Column(children: [
+                TextField(controller: _name, decoration: const InputDecoration(labelText: 'Point name', hintText: 'e.g. ETP outlet, Borewell 2, Lawn corner')),
+                const SizedBox(height: 12),
+                TextField(controller: _desc, maxLines: 2, decoration: const InputDecoration(labelText: 'Landmark / description (optional)')),
+              ]),
+            ),
+          ]),
+        ),
+        WizardButtons(onNext: _busy ? null : _save, nextLabel: _busy ? 'Saving…' : 'Save & take photo'),
+      ]),
+    );
   }
+}
 
-  Widget _tests() => SectionCard(
-        title: 'Tests at ${_name.text.trim().isEmpty ? 'this point' : _name.text.trim()}',
-        icon: Icons.science_outlined,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          const Text('Tick every sample to be taken here. Any officer of your region can then perform them.', style: TextStyle(color: Gov.muted)),
-          const SizedBox(height: 8),
-          if (_types.isEmpty) const Padding(padding: EdgeInsets.all(16), child: Center(child: CircularProgressIndicator())),
-          LayoutBuilder(
-            builder: (_, c) {
-              final cols = c.maxWidth > 640 ? 2 : 1;
-              final w = (c.maxWidth - (cols - 1) * 10) / cols;
-              return Wrap(spacing: 10, runSpacing: 8, children: [
-                for (final t in _types)
-                  SizedBox(
-                    width: w,
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(12),
-                      onTap: () => setState(() => _selected.contains(t['code']) ? _selected.remove(t['code']) : _selected.add(t['code'] as String)),
-                      child: Container(
-                        padding: const EdgeInsets.all(10),
-                        decoration: BoxDecoration(
-                          color: _selected.contains(t['code']) ? Gov.greenSoft : Colors.white,
-                          borderRadius: BorderRadius.circular(12),
-                          border: Border.all(color: _selected.contains(t['code']) ? Gov.green : Gov.line),
-                        ),
-                        child: Row(children: [
-                          Icon(_selected.contains(t['code']) ? Icons.check_box : Icons.check_box_outline_blank,
-                              color: _selected.contains(t['code']) ? Gov.green : Gov.muted),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                              Text(t['name'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
-                              Text(t['description'] as String? ?? '', maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Gov.muted, fontSize: 12.5)),
-                            ]),
-                          ),
-                        ]),
-                      ),
-                    ),
-                  ),
-              ]);
-            },
-          ),
-        ]),
-      );
+/// Opens the in-app camera for the photo of one collection point.
+Future<bool> takePointPhoto(BuildContext context, Json sub, Map point) async {
+  final ok = await Navigator.push<bool>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => PhotoCaptureScreen(
+        sub: sub,
+        stage: 'point',
+        kind: 'point_photo',
+        title: 'Point ${point['seq']} · ${point['name']}',
+        hint: 'Show the exact spot the sample is taken from, with something recognisable around it.',
+        extraMeta: {'pointId': point['id']},
+        step: 2,
+        of: 2,
+      ),
+    ),
+  );
+  return ok == true;
+}
+
+/// The collection points of a test: photo, name, GPS; add / re-take / remove.
+class CollectionPoints extends StatelessWidget {
+  final Json sub;
+  final Future<void> Function() reload;
+  final bool editable;
+  const CollectionPoints({super.key, required this.sub, required this.reload, this.editable = true});
+
+  static bool complete(Json s) {
+    final pts = ((s['points'] as List?) ?? const []).cast<Map>();
+    return pts.isNotEmpty && pts.every((p) => p['photoId'] != null);
+  }
 
   @override
   Widget build(BuildContext context) {
-    const titles = ['Where is the collection point?', 'Which tests are taken here?'];
-    final site = widget.txn['site'] as Map;
-    return Scaffold(
-      appBar: PbBar(title: Text('Add collection point · ${site['name']}')),
-      body: Column(children: [
-        WizardHeader(step: _page, titles: titles),
-        Expanded(child: ListView(padding: pagePad(context), children: [if (_page == 0) _where() else _tests()])),
-        WizardButtons(
-          onBack: _page == 0 ? null : () => setState(() => _page = 0),
-          onNext: _busy
-              ? null
-              : () {
-                  if (_page == 0) {
-                    if (!_gpsOk) return showMsg(context, 'Wait for a GPS fix of ±${AppConfig.gpsMaxAccuracyM.round()} m or better', error: true);
-                    setState(() => _page = 1);
-                  } else {
-                    if (_selected.isEmpty) return showMsg(context, 'Choose at least one test', error: true);
-                    _create();
-                  }
-                },
-          nextLabel: _page == 0 ? 'Next' : (_busy ? 'Creating…' : 'Create point (${_selected.length} test${_selected.length == 1 ? '' : 's'})'),
+    final pts = ((sub['points'] as List?) ?? const []).cast<Map>();
+    final locked = (sub['prints'] as List? ?? const []).cast<Map>().any((p) => p['status'] == 'sent');
+    final canEdit = editable && sub['status'] != 'sealed' && !locked;
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (pts.isEmpty)
+        const Padding(
+          padding: EdgeInsets.only(bottom: 10),
+          child: Text('No collection point yet. Add every spot this sample is taken from – each with its live location and one photo.',
+              style: TextStyle(color: Gov.muted)),
         ),
-      ]),
-    );
+      for (final p in pts)
+        Container(
+          margin: const EdgeInsets.only(bottom: 10),
+          padding: const EdgeInsets.all(10),
+          decoration: BoxDecoration(
+            color: p['photoId'] != null ? Gov.greenSoft : Gov.saffronSoft,
+            borderRadius: BorderRadius.circular(12),
+            border: Border.all(color: p['photoId'] != null ? const Color(0xFFB7DEC3) : const Color(0xFFF7C9A8)),
+          ),
+          child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(10),
+              child: SizedBox(
+                width: 72,
+                height: 72,
+                child: p['photoId'] != null
+                    ? EvidenceImage(p['photoId'] as String, seed: p['seq'] as int)
+                    : const ColoredBox(color: Colors.white, child: Icon(Icons.no_photography_outlined, color: Gov.saffron)),
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text('${p['seq']}. ${p['name']}', style: const TextStyle(fontWeight: FontWeight.w800)),
+                if ((p['description'] ?? '') != '') Text('${p['description']}', style: const TextStyle(fontSize: 13)),
+                Text('GPS ${(p['gps']['lat'] as num).toStringAsFixed(6)}, ${(p['gps']['lng'] as num).toStringAsFixed(6)}'
+                    '${p['gps']['accuracy'] != null ? ' ±${(p['gps']['accuracy'] as num).round()} m' : ''}',
+                    style: const TextStyle(color: Gov.muted, fontSize: 12)),
+                if (canEdit)
+                  Wrap(spacing: 4, children: [
+                    TextButton.icon(
+                      onPressed: () async {
+                        if (await takePointPhoto(context, sub, p)) await reload();
+                      },
+                      icon: Icon(p['photoId'] != null ? Icons.refresh : Icons.photo_camera, size: 18),
+                      label: Text(p['photoId'] != null ? 'Re-take photo' : 'Take photo'),
+                    ),
+                    TextButton.icon(
+                      style: TextButton.styleFrom(foregroundColor: Gov.red),
+                      onPressed: () async {
+                        if (!await confirm(context, 'Remove ${p['name']}?', 'Its location and photo are removed from this test.', ok: 'Remove')) return;
+                        try {
+                          await Api.I.delete('/subs/${sub['id']}/points/${p['id']}');
+                          await reload();
+                        } catch (e) {
+                          if (context.mounted) showMsg(context, e, error: true);
+                        }
+                      },
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('Remove'),
+                    ),
+                  ]),
+              ]),
+            ),
+          ]),
+        ),
+      if (canEdit)
+        OutlinedButton.icon(
+          onPressed: () async {
+            final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => PointScreen(sub: sub)));
+            if (ok == true) await reload();
+          },
+          icon: const Icon(Icons.add_location_alt),
+          label: Text(pts.isEmpty ? 'Add collection point' : 'Add another collection point'),
+        ),
+    ]);
   }
 }

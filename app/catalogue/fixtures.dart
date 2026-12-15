@@ -47,7 +47,7 @@ final site = {
 };
 
 J subRow(String id, String code, String test, String short, String status, {String? officerName, int pending = 0, bool received = false, String? point}) =>
-    {'pointId': point, 'id': id, 'testCode': test, 'testName': testTypes.firstWhere((t) => t['code'] == test)['name'], 'testShort': short, 'sampleCode': code, 'status': status,
+    {'pointId': point, 'pointCount': point == null ? 0 : 2, 'id': id, 'testCode': test, 'testName': testTypes.firstWhere((t) => t['code'] == test)['name'], 'testShort': short, 'sampleCode': code, 'status': status,
       'officer': officerName, 'pendingReprints': pending, 'approvedReprints': 0, 'received': received};
 
 final txn = <String, dynamic>{
@@ -153,6 +153,11 @@ J sample(String state, {J? user}) {
     'evidenceMode': mode, 'sealNo': sealed ? (user?['role'] == 'lab' && state != 'received' ? null : 'TS-448812') : null,
     'sealNoHidden': sealed && user?['role'] == 'lab' && state != 'received',
     'witness': sealed && photo ? {'name': 'Mohan Lal', 'designation': 'Plant manager', 'mobile': '9876511111'} : null,
+    'pointsRequired': true,
+    'points': hasFields ? [
+      {'id': 'cp1', 'seq': 1, 'name': 'ETP outlet chamber', 'description': 'Final discharge before the open drain', 'gps': {'lat': 26.771198, 'lng': 80.880171, 'accuracy': 4.2}, 'photoId': 'pp1'},
+      {'id': 'cp2', 'seq': 2, 'name': 'Drain 20 m downstream', 'description': null, 'gps': {'lat': 26.771301, 'lng': 80.879988, 'accuracy': 5.0}, 'photoId': state == 'details' ? null : 'pp2'},
+    ] : [],
     'point': {'id': 'p1', 'seq': 1, 'name': 'Final discharge drain', 'description': 'Outfall behind the ETP', 'gps': {'lat': 26.771198, 'lng': 80.880171, 'accuracy': 4.2}},
     'testCode': 'EFFLUENT', 'testName': 'Industrial effluent', 'testShort': 'EF', 'testFields': effluentFields,
     'sampleCode': 'LKO2612-0042-EF1', 'status': state == 'open' ? 'open' : sealed ? 'sealed' : 'in_progress', 'step': 1,

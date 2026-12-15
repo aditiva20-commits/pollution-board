@@ -41,7 +41,7 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
   final Set<String> _selected = {};
   bool _loading = true, _busy = false;
   Object? _error;
-  int _page = 0; // 0 location & establishment · 1 site details · 2 purpose & confirm
+  int _page = 0; // 0 location & establishment · 1 site details · 2 purpose · 3 tests to perform
 
   // live location
   StreamSubscription<Position>? _gpsSub;
@@ -190,6 +190,8 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
         for (final e in _c.entries) e.key: e.value.text.trim(),
         'purpose': _purpose,
         'evidenceMode': Edition.evidenceMode,
+        'tests': _selected.toList(),
+        'pointsPerTest': true, // each test gets its own collection points
         'siteGps': {'lat': fix.lat, 'lng': fix.lng, 'accuracy': fix.acc, 'mocked': fix.mocked},
         'place': p == null
             ? {'source': 'manual'}
@@ -197,7 +199,7 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
       }) as Map);
       if (!mounted) return;
       // straight on to the first collection point
-      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => TxnScreen(txnId: t['id'] as String, addPointFirst: true)));
+      Navigator.pushReplacement(context, MaterialPageRoute(builder: (_) => TxnScreen(txnId: t['id'] as String)));
     } catch (e) {
       if (mounted) showMsg(context, e, error: true);
     } finally {
@@ -418,11 +420,15 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
         return false;
       }
     }
+    if (_page == 3 && _selected.isEmpty) {
+      say('Choose at least one test to perform');
+      return false;
+    }
     if (_form.currentState?.validate() == false) return false;
     return true;
   }
 
-  static const _titles = ['Location & establishment', 'Site details', 'Purpose & confirm'];
+  static const _titles = ['Location & establishment', 'Site details', 'Purpose of the visit', 'Tests to perform'];
 
   Widget _pageBody() => switch (_page) {
         0 => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [_locationCard(), _establishmentCard()]),
@@ -437,7 +443,7 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
               _field('address', 'Address / landmark', maxLines: 2),
             ]),
           ),
-        _ => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        2 => Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             SectionCard(
               title: 'Purpose of the visit',
               icon: Icons.flag_outlined,
@@ -459,10 +465,52 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
                 KV('Place', [_c['village']!.text.trim(), _c['district']!.text.trim()].where((x) => x.isNotEmpty).join(', ')),
                 KV('Evidence', Edition.isPhoto ? 'Photo process (no video)' : 'Video process'),
                 const SizedBox(height: 8),
-                const Text('Next you add collection points – each with its own location and the tests taken there.', style: TextStyle(color: Gov.muted)),
+                const Text('Next: choose the tests to perform. Each test then gets its own collection points (location + photo).', style: TextStyle(color: Gov.muted)),
               ]),
             ),
           ]),
+        _ => SectionCard(
+            title: 'Tests to perform',
+            icon: Icons.science_outlined,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              const Text('Tick every test to be performed at this establishment. Each test then gets its own collection points.', style: TextStyle(color: Gov.muted)),
+              const SizedBox(height: 10),
+              LayoutBuilder(builder: (_, c) {
+                final cols = c.maxWidth > 640 ? 2 : 1;
+                final w = (c.maxWidth - (cols - 1) * 10) / cols;
+                return Wrap(spacing: 10, runSpacing: 8, children: [
+                  for (final t in _types)
+                    SizedBox(
+                      width: w,
+                      child: InkWell(
+                        borderRadius: BorderRadius.circular(12),
+                        onTap: () => setState(() => _selected.contains(t['code']) ? _selected.remove(t['code']) : _selected.add(t['code'] as String)),
+                        child: Container(
+                          padding: const EdgeInsets.all(10),
+                          decoration: BoxDecoration(
+                            color: _selected.contains(t['code']) ? Gov.greenSoft : Colors.white,
+                            borderRadius: BorderRadius.circular(12),
+                            border: Border.all(color: _selected.contains(t['code']) ? Gov.green : Gov.line),
+                          ),
+                          child: Row(children: [
+                            Icon(_selected.contains(t['code']) ? Icons.check_box : Icons.check_box_outline_blank,
+                                color: _selected.contains(t['code']) ? Gov.green : Gov.muted),
+                            const SizedBox(width: 10),
+                            Expanded(
+                              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                                Text(t['name'] as String, style: const TextStyle(fontWeight: FontWeight.w700)),
+                                Text(t['description'] as String? ?? '', maxLines: 2, overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(color: Gov.muted, fontSize: 12.5)),
+                              ]),
+                            ),
+                          ]),
+                        ),
+                      ),
+                    ),
+                ]);
+              }),
+            ]),
+          ),
       };
 
   @override
@@ -491,7 +539,7 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
                         setState(() => _page++);
                       }
                     },
-              nextLabel: last ? (_busy ? 'Creating…' : 'Create establishment') : 'Next',
+              nextLabel: last ? (_busy ? 'Creating…' : 'Create (${_selected.length} test${_selected.length == 1 ? '' : 's'})') : 'Next',
             ),
           ]),
         ),

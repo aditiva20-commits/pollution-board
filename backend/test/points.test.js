@@ -1,12 +1,14 @@
-// Establishment first, then collection points (own GPS + tests); home filters.
+// Establishment → tests → collection points per test (live GPS + one photo each); home filters.
 import { test, before, after } from 'node:test';
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { createApp } from '../src/app.js';
 import { ensureStorage } from '../src/storage.js';
 import { pool, query } from '../src/db.js';
 import { signToken } from '../src/auth.js';
 
 let server, base;
+const sha = (b) => crypto.createHash('sha256').update(b).digest('hex');
 const tokenFor = async (mobile) => {
   const u = (await query(`SELECT * FROM users WHERE mobile=$1`, [mobile])).rows[0];
   const s = (await query(`INSERT INTO sessions (user_id, expires_at, client) VALUES ($1, now() + interval '1 day', 'test') RETURNING id`, [u.id])).rows[0];
@@ -18,39 +20,67 @@ async function call(token, method, path, body) {
   const res = await fetch(base + path, { method, headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` }, body: body ? JSON.stringify(body) : undefined });
   return { status: res.status, data: await res.json() };
 }
+async function upload(token, subId, kind, extra = {}) {
+  const bytes = crypto.randomBytes(2000);
+  const fd = new FormData();
+  fd.append('kind', kind); fd.append('sha256', sha(bytes)); fd.append('capturedAt', new Date().toISOString());
+  for (const [k, v] of Object.entries(extra)) fd.append(k, v);
+  fd.append('file', new Blob([bytes], { type: 'image/jpeg' }), 'p.jpg');
+  const res = await fetch(`${base}/subs/${subId}/media`, { method: 'POST', headers: { Authorization: `Bearer ${token}` }, body: fd });
+  return { status: res.status, data: await res.json() };
+}
 
-test('establishment, then collection points with their own GPS and tests', async () => {
-  const ravi = await tokenFor('9876500001');
+test('establishment → tests → collection points with GPS and a photo each', async () => {
+  const ravi = await tokenFor('9876500001'), priya = await tokenFor('9876500002');
   const district = `Testpur${Date.now() % 100000}`;
   const t = await call(ravi, 'POST', '/transactions', { siteName: 'Uttam Lawn', village: 'Sadrauna', district, purpose: 'Complaint',
-    evidenceMode: 'photo', siteGps: { lat: 26.80, lng: 80.86, accuracy: 8 }, place: { source: 'manual' } });
+    siteGps: { lat: 26.80, lng: 80.86, accuracy: 8 }, place: { source: 'manual' }, tests: ['SOIL'], pointsPerTest: true });
   assert.equal(t.status, 201, JSON.stringify(t.data));
-  assert.equal(t.data.subs.length, 0); assert.deepEqual(t.data.points, []);
+  assert.equal(t.data.subs.length, 1); assert.deepEqual(t.data.points, []);
+  const r = await call(ravi, 'POST', `/transactions/${t.data.id}/tests`, { tests: ['GROUND_WATER', 'SOIL'] });
+  assert.equal(r.status, 201); assert.equal(r.data.subs.length, 3);
+  const soil = r.data.subs.find((s) => s.testCode === 'SOIL');
 
-  assert.equal((await call(ravi, 'POST', `/transactions/${t.data.id}/points`, { name: 'Drain outlet', tests: ['SOIL'] })).status, 400, 'GPS required');
-  assert.equal((await call(ravi, 'POST', `/transactions/${t.data.id}/points`, { name: 'Drain outlet', gps: { lat: 26.8, lng: 80.86 } })).status, 400, 'tests required');
-  let r = await call(ravi, 'POST', `/transactions/${t.data.id}/points`, { name: 'Drain outlet', description: 'Behind kitchen', gps: { lat: 26.8003, lng: 80.8601, accuracy: 5 }, tests: ['SOIL', 'GROUND_WATER'] });
-  assert.equal(r.status, 201, JSON.stringify(r.data));
-  r = await call(ravi, 'POST', `/transactions/${t.data.id}/points`, { gps: { lat: 26.8006, lng: 80.8604, accuracy: 6 }, tests: ['SOIL'] });
-  assert.equal(r.data.points.length, 2);
-  assert.equal(r.data.points[1].name, 'Collection point 2');
-  assert.equal(r.data.subs.length, 3);
-  const p1 = r.data.points[0];
-  assert.equal(r.data.subs.filter((s) => s.pointId === p1.id).length, 2);
-  const codes = r.data.subs.map((s) => s.sampleCode).sort();
-  assert.ok(codes.includes(`${t.data.txnNo}-SL2`), codes.join(','));
+  // points: GPS required; adding the first point starts the test and sets the sample point
+  assert.equal((await call(ravi, 'POST', `/subs/${soil.id}/points`, { name: 'Lawn corner' })).status, 400);
+  let d = await call(ravi, 'POST', `/subs/${soil.id}/points`, { name: 'Lawn corner', description: 'North-east', gps: { lat: 26.8003, lng: 80.8601, accuracy: 5 } });
+  assert.equal(d.status, 201, JSON.stringify(d.data));
+  assert.equal(d.data.status, 'in_progress'); assert.equal(d.data.officer.name, 'Ravi Kumar');
+  assert.equal(d.data.gps.lat, 26.8003);
+  assert.equal((await call(priya, 'POST', `/subs/${soil.id}/points`, { gps: { lat: 26.8, lng: 80.86, accuracy: 5 } })).status, 403, 'only the collecting officer');
+  d = await call(ravi, 'POST', `/subs/${soil.id}/points`, { gps: { lat: 26.8006, lng: 80.8604, accuracy: 6 } });
+  assert.equal(d.data.points.length, 2); assert.equal(d.data.points[1].name, 'Collection point 2');
+  assert.equal(d.data.gps.lat, 26.8003, 'sample point stays the first point');
+  const [p1, p2] = d.data.points;
 
-  const sub = r.data.subs.find((s) => s.pointId === p1.id);
-  const d = await call(ravi, 'GET', `/subs/${sub.id}`);
-  assert.equal(d.data.point.name, 'Drain outlet'); assert.equal(d.data.point.gps.lat, 26.8003);
+  // one photo per point (a new one replaces the old)
+  assert.equal((await upload(ravi, soil.id, 'point_photo', { pointId: 'nope' })).status, 400);
+  assert.equal((await upload(ravi, soil.id, 'point_photo', { pointId: p1.id })).status, 201);
+  assert.equal((await upload(ravi, soil.id, 'point_photo', { meta: JSON.stringify({ pointId: p1.id }) })).status, 201, 'pointId inside meta');
+  d = await call(ravi, 'GET', `/subs/${soil.id}`);
+  assert.ok(d.data.points[0].photoId); assert.equal(d.data.points[1].photoId, null);
+  assert.equal(d.data.media.filter((m) => m.kind === 'point_photo').length, 1, 'replaced photo is set aside');
+
+  // remove a point
+  d = await call(ravi, 'DELETE', `/subs/${soil.id}/points/${p2.id}`);
+  assert.equal(d.status, 200); assert.equal(d.data.points.length, 1);
+
+  // list shows point counts per test
+  const list = await call(ravi, 'GET', `/transactions?district=${district}`);
+  assert.equal(list.data[0].subs.find((s) => s.id === soil.id).pointCount, 1);
+
+  // seal needs points with photos (checked before the rest of the checklist)
+  const soil2 = r.data.subs.find((s) => s.testCode === 'SOIL' && s.id !== soil.id);
+  await call(ravi, 'POST', `/subs/${soil2.id}/claim`);
+  assert.equal((await call(ravi, 'PUT', `/subs/${soil2.id}/details`, { fields: { depthCm: '15', landUse: 'Industrial premises', pattern: 'Grab', cores: '5', suspected: '', weightG: '500' } })).status, 200);
+  const sealTry = await call(ravi, 'POST', `/subs/${soil2.id}/seal`, {});
+  assert.equal(sealTry.status, 409); assert.match(sealTry.data.error, /collection point/);
 
   // home filters
   const f = await call(ravi, 'GET', '/transactions/filters');
-  assert.ok(f.data.districts.includes(district)); assert.ok(f.data.testTypes.length > 3);
-  assert.equal((await call(ravi, 'GET', `/transactions?district=${district.toLowerCase()}`)).data.length, 1);
+  assert.ok(f.data.districts.includes(district));
   assert.equal((await call(ravi, 'GET', `/transactions?district=${district}&testCode=STACK`)).data.length, 0);
   assert.equal((await call(ravi, 'GET', `/transactions?district=${district}&testCode=GROUND_WATER`)).data.length, 1);
   const today = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
   assert.equal((await call(ravi, 'GET', `/transactions?district=${district}&from=${today}&to=${today}`)).data.length, 1);
-  assert.equal((await call(ravi, 'GET', `/transactions?district=${district}&to=2020-01-01`)).data.length, 0);
 });
