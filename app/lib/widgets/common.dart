@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 
 import '../edition.dart';
-import '../services/code128.dart';
 import '../theme.dart';
 
 class AppLogo extends StatelessWidget {
@@ -228,33 +227,19 @@ class BarcodeView extends StatelessWidget {
   const BarcodeView(this.code, {super.key, this.height = 70});
   @override
   Widget build(BuildContext context) => Container(
-        color: Colors.white,
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        child: Column(children: [
-          SizedBox(height: height, width: double.infinity, child: CustomPaint(painter: _BarPainter(Code128.widths(code)))),
-          const SizedBox(height: 4),
-          Text(code, style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w800, letterSpacing: 1)),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(10), border: Border.all(color: const Color(0xFFD5DBE5))),
+        child: Row(children: [
+          const Icon(Icons.qr_code_2, size: 34, color: Color(0xFF0A1847)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(code, style: const TextStyle(color: Colors.black, fontWeight: FontWeight.w800, fontSize: 17, letterSpacing: 1)),
+              const Text('Labels carry a protected QR — readable only in this app', style: TextStyle(fontSize: 12, color: Color(0xFF5B6475))),
+            ]),
+          ),
         ]),
       );
-}
-
-class _BarPainter extends CustomPainter {
-  final List<int> widths;
-  _BarPainter(this.widths);
-  @override
-  void paint(Canvas canvas, Size size) {
-    final total = widths.fold<int>(0, (a, b) => a + b);
-    final m = size.width / total;
-    final p = Paint()..color = Colors.black;
-    var x = 0.0;
-    for (var i = 0; i < widths.length; i++) {
-      if (i.isEven) canvas.drawRect(Rect.fromLTWH(x, 0, widths[i] * m + 0.2, size.height), p);
-      x += widths[i] * m;
-    }
-  }
-
-  @override
-  bool shouldRepaint(covariant _BarPainter old) => old.widths != widths;
 }
 
 /// Full-screen loading / error / content switcher for screens that fetch data.

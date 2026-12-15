@@ -119,6 +119,11 @@ J sample(String state, {J? user}) {
       final stages = ['site', 'collection', 'container', 'sealed', 'label_h', 'label_v', 'witness'];
       final upto = state == 'photos_partial' ? 2 : state == 'photos' ? 4 : state == 'sealing' ? 5 : 7;
       for (var i = 0; i < upto; i++) m.add(media('photo', 8 + i * 2, stage: stages[i], dist: [6, 4, 5, 7, 5, 6, 9][i]));
+      if (state == 'sealing' || sealed) {
+        for (final (i, who) in ['witness', 'collector'].indexed) {
+          m.add({...media('signature', 20 + i), 'mime': 'image/png', 'source': 'in_app_signature', 'meta': {'signer': who}});
+        }
+      }
     } else {
       final n = state == 'photos_partial' ? 1 : 4;
       for (var i = 0; i < n; i++) m.add(media('photo', 8 + i * 2));

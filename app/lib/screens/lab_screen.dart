@@ -6,6 +6,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../api.dart';
 import '../demo.dart';
 import '../edition.dart';
+import '../theme.dart';
 import '../util.dart';
 import '../widgets/common.dart';
 import 'sample_detail.dart';
@@ -54,10 +55,35 @@ class _LabScreenState extends State<LabScreen> {
 
   Future<void> _scan() async {
     final code = await Navigator.push<String>(context, MaterialPageRoute(builder: (_) => const ScannerScreen()));
-    if (code != null && mounted) {
-      _code.text = code;
-      _open(code);
+    if (code == null || !mounted) return;
+    var c = code;
+    if (code.startsWith('UPPCB1:')) {
+      // Protected label QR: only the server can open it.
+      try {
+        final r = await Api.I.post('/labels/resolve', {'token': code}) as Map;
+        c = r['sampleCode'] as String;
+        if (r['valid'] != true && mounted) {
+          await showDialog<void>(
+            context: context,
+            builder: (_) => AlertDialog(
+              icon: const Icon(Icons.warning_amber_rounded, color: Gov.saffron, size: 36),
+              title: const Text('Check this label'),
+              content: Text('${r['note'] ?? 'This label is not the current valid label for the sample.'}'),
+              actions: [FilledButton(onPressed: () => Navigator.pop(context), child: const Text('Open the sample'))],
+            ),
+          );
+        }
+      } catch (e) {
+        if (mounted) showMsg(context, e, error: true);
+        return;
+      }
+    } else if (!RegExp(r'^[A-Z]{2,5}\d{4}-\d{3,6}-[A-Z]{1,5}\d+$', caseSensitive: false).hasMatch(code)) {
+      if (mounted) showMsg(context, 'This is not a Pollution Board label.', error: true);
+      return;
     }
+    if (!mounted) return;
+    _code.text = c;
+    _open(c);
   }
 
   @override
@@ -127,7 +153,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
   // Full-HD analysis (default is ~640 px): thin printed barcodes need the detail.
   MobileScannerController? _ctlOrNull;
   MobileScannerController get _ctl => _ctlOrNull ??= MobileScannerController(
-        formats: const [BarcodeFormat.code128],
+        formats: const [BarcodeFormat.qrCode, BarcodeFormat.code128], // QR labels; Code128 for labels printed before the change
         cameraResolution: const Size(1920, 1080),
         detectionSpeed: DetectionSpeed.normal,
       );
@@ -165,8 +191,8 @@ class _ScannerScreenState extends State<ScannerScreen> {
           ),
           Center(
             child: Container(
-              width: 320,
-              height: 150,
+              width: 260,
+              height: 260,
               decoration: BoxDecoration(border: Border.all(color: Colors.white, width: 3), borderRadius: BorderRadius.circular(12)),
             ),
           ),
@@ -179,7 +205,7 @@ class _ScannerScreenState extends State<ScannerScreen> {
               padding: const EdgeInsets.fromLTRB(16, 10, 16, 24),
               child: Column(mainAxisSize: MainAxisSize.min, children: [
                 const Text(
-                  'Hold the phone 10–20 cm away with the bars across the box (turn the phone for label V). '
+                  'Hold the phone 10–20 cm away with the QR inside the box. '
                   'Use zoom and the torch if needed. Hold still for a moment.',
                   textAlign: TextAlign.center,
                   style: TextStyle(color: Colors.white),

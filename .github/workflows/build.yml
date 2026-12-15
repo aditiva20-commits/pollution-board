@@ -1,4 +1,5 @@
-# Builds the backend tests, the Android APK, the iPhone app and the Windows app.
+# Builds the backend tests and the Pollution Board Photo APK (Android).
+# For now only the photo app is built; the video app, iPhone and Windows builds are paused.
 # Push this repository to GitHub → Actions tab → "Build Pollution Board" → download the artifacts.
 # Optional repository variable (Settings → Secrets and variables → Actions → Variables):
 #   API_BASE = https://your-server/api   (baked in as the default server; users can still change it)
@@ -46,105 +47,36 @@ jobs:
         with: { python-version: '3.12' }
       - uses: subosito/flutter-action@v2
         with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      - name: Generate native projects
+      - name: Generate native projects (photo edition)
         run: |
           flutter create --platforms=android,ios,windows --org com.pollutionboard --project-name pollution_board .
-          python tool/configure_platforms.py
+          EDITION=photo python tool/configure_platforms.py
       - run: flutter pub get
       - run: dart run flutter_launcher_icons
       - run: flutter test
-      - run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }}
-      - run: cp build/app/outputs/flutter-apk/app-release.apk PollutionBoard.apk
-      - name: Photo edition (separate app, installs next to the video app)
-        run: |
-          EDITION=photo python tool/configure_platforms.py
-          flutter build apk --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }} --dart-define=EDITION=photo
-          cp build/app/outputs/flutter-apk/app-release.apk PollutionBoard-Photo.apk
+      - run: flutter build apk --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }} --dart-define=EDITION=photo
+      - run: cp build/app/outputs/flutter-apk/app-release.apk PollutionBoard-Photo.apk
       - uses: actions/upload-artifact@v4
-        with: { name: PollutionBoard-android-apk, path: 'app/PollutionBoard*.apk' }
+        with: { name: PollutionBoard-Photo-apk, path: app/PollutionBoard-Photo.apk }
 
-  ios:
-    runs-on: macos-latest
-    defaults: { run: { working-directory: app } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      - name: Generate native projects
-        run: |
-          flutter create --platforms=android,ios,windows --org com.pollutionboard --project-name pollution_board .
-          python tool/configure_platforms.py
-      - run: flutter pub get
-      - run: dart run flutter_launcher_icons
-      - name: Build (unsigned)
-        run: flutter build ios --release --no-codesign --dart-define=API_BASE=${{ env.API_BASE }}
-      - name: Package unsigned IPA
-        run: |
-          mkdir -p Payload && cp -R build/ios/iphoneos/Runner.app Payload/
-          zip -qr PollutionBoard-unsigned.ipa Payload
-      - uses: actions/upload-artifact@v4
-        with: { name: PollutionBoard-ios-unsigned-ipa, path: app/PollutionBoard-unsigned.ipa }
-
-  windows:
-    runs-on: windows-2022   # has Visual Studio 2022, which Flutter 3.29 supports
-    defaults: { run: { working-directory: app, shell: bash } }
-    steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with: { python-version: '3.12' }
-      - uses: subosito/flutter-action@v2
-        with: { flutter-version: '${{ env.FLUTTER_VERSION }}', channel: stable, cache: true }
-      - name: Generate native projects
-        run: |
-          flutter create --platforms=android,ios,windows --org com.pollutionboard --project-name pollution_board .
-          python tool/configure_platforms.py
-      - run: flutter pub get
-      - run: dart run flutter_launcher_icons
-      - run: flutter build windows --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }}
-      - run: cp -r build/windows/x64/runner/Release ../win-video
-      - name: Photo edition
-        run: |
-          EDITION=photo python tool/configure_platforms.py
-          flutter build windows --release --build-number=${{ github.run_number }} --dart-define=API_BASE=${{ env.API_BASE }} --dart-define=EDITION=photo
-          cp -r build/windows/x64/runner/Release ../win-photo
-      - uses: actions/upload-artifact@v4
-        with: { name: PollutionBoard-windows, path: win-video/ }
-      - uses: actions/upload-artifact@v4
-        with: { name: PollutionBoard-Photo-windows, path: win-photo/ }
-
-  # Publishes the Android APK and the Windows app as a GitHub Release with direct download links.
+  # Publishes the photo APK as a GitHub Release with a direct download link.
   release:
-    needs: [android, windows]
+    needs: [backend, android]
     if: github.ref == 'refs/heads/main'   # releases only from main; other branches just build and test
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v4
-        with: { name: PollutionBoard-android-apk, path: out }
-      - uses: actions/download-artifact@v4
-        with: { name: PollutionBoard-windows, path: win }
-      - uses: actions/download-artifact@v4
-        with: { name: PollutionBoard-Photo-windows, path: winp }
-      - run: |
-          cd win && zip -qr ../out/PollutionBoard-Windows.zip . && cd ..
-          cd winp && zip -qr ../out/PollutionBoard-Photo-Windows.zip .
+        with: { name: PollutionBoard-Photo-apk, path: out }
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.0.${{ github.run_number }}
-          name: Pollution Board 1.0.${{ github.run_number }}
+          name: Pollution Board Photo 1.0.${{ github.run_number }}
           make_latest: 'true'
           body: |
-            Two apps, same server – both can be installed on one phone:
-            • **Pollution Board** (video evidence): `PollutionBoard.apk` · Windows: `PollutionBoard-Windows.zip`
-            • **Pollution Board Photo** (photo evidence, no video): `PollutionBoard-Photo.apk` · Windows: `PollutionBoard-Photo-Windows.zip`
-            **Android:** open the APK on the phone and allow "Install unknown apps" when asked.
-            **Windows:** unzip and run `pollution_board.exe` (keep the folder together).
+            **Pollution Board Photo** (photo evidence): `PollutionBoard-Photo.apk`
+            Open the APK on the phone and allow "Install unknown apps" when asked.
             Server: ${{ env.API_BASE }}
           files: |
-            out/PollutionBoard.apk
             out/PollutionBoard-Photo.apk
-            out/PollutionBoard-Windows.zip
-            out/PollutionBoard-Photo-Windows.zip

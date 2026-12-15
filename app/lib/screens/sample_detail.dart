@@ -6,6 +6,7 @@ import '../services/printer_service.dart';
 import '../session.dart';
 import '../util.dart';
 import '../widgets/common.dart';
+import '../widgets/proforma_button.dart';
 import '../widgets/reprint_dialog.dart';
 import '../demo.dart';
 import '../theme.dart';
@@ -174,6 +175,8 @@ class _SampleDetailViewState extends State<SampleDetailView> {
           ]),
           const SizedBox(height: 12),
           BarcodeView(code),
+          const SizedBox(height: 10),
+          ProformaButton(subId: s['id'] as String, code: code),
           const SizedBox(height: 10),
           KV('Collected by', '${officer?['name']} (${officer?['empCode']})'),
           KV('Sample point', fmtGeo(gps)),

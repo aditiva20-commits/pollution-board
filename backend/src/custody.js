@@ -42,8 +42,10 @@ export async function verifyChain(subId) {
 // Collection points (own GPS + photo) are part of the sealed record when the test has any.
 const pointsPart = (points) => (points && points.length
   ? { points: points.map((p) => [p.seq, p.name, p.lat, p.lng, p.accuracy, p.photo_sha]) } : {});
+// Witness / collector signatures are sealed too (only added when present, so older seals still verify)
+const signPart = (sigs) => (sigs && sigs.length ? { signatures: sigs.map((m) => [m.meta?.signer, m.sha256]) } : {});
 
-export function sealPayload(s, photos, videos, prints, points = []) {
+export function sealPayload(s, photos, videos, prints, points = [], sigs = []) {
   if (isPhotoMode(s)) {
     const st = stagePhotos(photos);
     return canonical({
@@ -56,6 +58,7 @@ export function sealPayload(s, photos, videos, prints, points = []) {
       sealNo: s.seal_no, witness: s.witness ?? null,
       checklist: s.checklist, sealedAt: iso(s.sealed_at),
       ...pointsPart(points),
+      ...signPart(sigs),
     });
   }
   return canonical({
@@ -67,6 +70,7 @@ export function sealPayload(s, photos, videos, prints, points = []) {
     labels: prints.map((p) => [p.copy, iso(p.printed_at)]),
     checklist: s.checklist, sealedAt: iso(s.sealed_at),
     ...pointsPart(points),
+    ...signPart(sigs),
   });
 }
 
@@ -103,6 +107,7 @@ export async function evidence(subId, client = { query }) {
      WHERE cp.sub_id=$1 ORDER BY cp.seq`, [subId])).rows;
   return {
     media, prints, points,
+    signatures: media.filter((m) => m.kind === 'signature').sort((a, b) => String(a.meta?.signer).localeCompare(String(b.meta?.signer))),
     // photos that belong to the sealed record (reprint photos taken after sealing are kept separately)
     photos: media.filter((m) => m.kind === 'photo' && !m.reprint_id),
     videos: media.filter((m) => m.kind === 'video'),

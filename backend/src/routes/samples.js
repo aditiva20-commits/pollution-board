@@ -1,15 +1,28 @@
 import { Router } from 'express';
 import { query, tx } from '../db.js';
-import { ah, bad, conflict, notFound, str, sha256, iso } from '../util.js';
+import { ah, bad, conflict, forbidden, notFound, str, sha256, iso } from '../util.js';
 import { requireRole } from '../auth.js';
 import { appendEvent, getSubRow, subDetail, evidence, sealPayload, verifyChain } from '../custody.js';
 import { stat, readStream, hashStored } from '../storage.js';
 import { isPhotoMode, LAB_STAGES, stagePhotos } from '../photo.js';
+import { readLabelToken } from '../labeltoken.js';
 
 const r = Router();
 const code = (req) => String(req.params.code || '').trim().toUpperCase();
 
 /** Look up a sealed sample by its barcode */
+// Scanned protected QR → which sample and label it is (and whether that label is genuine and still valid)
+r.post('/labels/resolve', ah(async (req, res) => {
+  const t = readLabelToken(req.body?.token);
+  if (!t) throw bad('This QR code was not issued by Pollution Board', 'not_our_label');
+  const p = (await query(`SELECT lp.status, lp.reprint_no, lp.printed_at, s.sample_code, t.region_code
+    FROM label_prints lp JOIN sub_transactions s ON s.id=lp.sub_id JOIN transactions t ON t.id=s.txn_id WHERE lp.id::text=$1`, [t.printId])).rows[0];
+  if (!p || p.sample_code !== t.code) throw bad('This QR code does not match any printed label', 'unknown_label');
+  if (req.user.role !== 'admin' && req.user.region_code !== p.region_code) throw forbidden('This sample belongs to another region');
+  res.json({ sampleCode: p.sample_code, copy: t.copy, reprintNo: p.reprint_no, printedAt: p.printed_at,
+    valid: p.status === 'sent', note: p.status === 'sent' ? null : 'This label was reported as not printed / cancelled – do not accept it' });
+}));
+
 r.get('/samples/:code', ah(async (req, res) => {
   const d = await subDetail(await getSubRow('s.sample_code', code(req), req.user));
   // photo mode: the lab reads the seal number off the packet itself, so it is not shown before the receipt
@@ -27,7 +40,7 @@ async function integrity(s) {
     items.push({ label: { photo: 'Photo', video: 'Sealing video', reprint_video: 'Reprint video', lab_video: 'Lab receiving video', lab_photo: 'Lab receiving photo' }[m.kind] || m.kind, mediaId: m.id, ok, note });
   }
   let sealOk = null;
-  if (s.status === 'sealed') sealOk = sha256(sealPayload(s, ev.photos, ev.videos, ev.originalPrints, ev.points)) === s.seal_hash;
+  if (s.status === 'sealed') sealOk = sha256(sealPayload(s, ev.photos, ev.videos, ev.originalPrints, ev.points, ev.signatures)) === s.seal_hash;
   const chain = await verifyChain(s.id);
   items.push({ label: isPhotoMode(s) ? 'Sealed record (details, GPS, stage photos, seal no., witness, labels)' : 'Sealed record (details, GPS, photos, video, labels)', ok: sealOk === true, note: sealOk === null ? 'not sealed' : sealOk ? null : 'record differs from seal' });
   items.push({ label: `Custody log (${chain.count} events, hash-chained)`, ok: chain.ok, note: chain.ok ? null : `chain broken at event ${chain.brokenAt}` });

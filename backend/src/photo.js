@@ -78,6 +78,9 @@ export function checkPhotoSeal(s, ev, body) {
     const last = ev.prints.filter((p) => p.copy === x.copy && p.status === 'sent').map((p) => +new Date(p.printed_at)).sort().pop();
     if (last && +new Date(st[x.key].uploaded_at) < last) throw conflict(`Re-take the photo of label ${x.copy}: it was taken before the label was printed`, 'incomplete');
   }
+  const signed = new Set(ev.signatures.map((m) => m.meta?.signer));
+  if (!signed.has('witness')) throw conflict('Take the witness signature first', 'incomplete');
+  if (!signed.has('collector')) throw conflict('Sign as the sample collector first', 'incomplete');
   const sealNo = String(body.sealNo || '').trim().toUpperCase();
   if (!/^[A-Z0-9\-/]{3,40}$/.test(sealNo)) throw bad('Enter the number printed on the tamper-evident seal (3–40 letters/digits)', 'seal_no');
   const w = body.witness || {};

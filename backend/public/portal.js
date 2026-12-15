@@ -364,6 +364,7 @@ async function sampleView(code) {
   const videos = s.media.filter((m) => m.kind === 'video');
   const labVideos = s.media.filter((m) => m.kind === 'lab_video');
   const reprintVideos = s.media.filter((m) => m.kind === 'reprint_video');
+  const sigs = s.media.filter((m) => m.kind === 'signature');
   const sides = [['At collection', 'collection', videos], ['At the lab', 'lab', labVideos], ['Reprint', 'reprint', reprintVideos]]
     .filter(([, , l]) => l.length).map(([title, tag, list]) => ({ title, tag, list, part: 0, el: null }));
   const lab = S.user.role === 'lab' || S.user.role === 'admin';
@@ -377,7 +378,7 @@ async function sampleView(code) {
     <div class="detail">
       <section class="card">
         ${s.status === 'sealed' ? `<p><span class="stamp">SEALED</span> <span class="muted">${fmtDate(s.sealedAt)}</span></p>` : ''}
-        <div class="barcode">${barcodeSvg(s.sampleCode)}${esc(s.sampleCode)}</div>
+        <div class="barcode" style="font-size:20px">${esc(s.sampleCode)}<div class="muted small" style="font-weight:400">Labels carry a protected QR – readable only in the Pollution Board app</div></div>
         <dl class="kv" style="margin-top:14px">
           <dt>Collected by</dt><dd>${s.officer ? `${esc(s.officer.name)} (${esc(s.officer.empCode)})` : '—'}</dd>
           <dt>Purpose</dt><dd>${esc(s.site.purpose)}</dd>
@@ -398,7 +399,7 @@ async function sampleView(code) {
       <section class="card">
         <h2>Integrity check</h2><p class="sub">Re-computes every file fingerprint, the seal and the custody chain on the server</p>
         <div id="integ"></div>
-        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="verify">Run integrity check</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn pri" id="verify">Run integrity check</button>${s.status !== 'open' && s.status !== 'in_progress' ? '<button class="btn" id="proforma">⬇ Download proforma (PDF)</button>' : ''}
 </div>${lab && s.status === 'sealed' && !s.labReceipt ? `<p class="note" style="margin-top:10px">${photoMode ? 'To receive this sample, open it in the app and tap <b>Receive at lab – photos &amp; seal number</b>.' : 'To receive this sample, open it in the app and tap <b>Receive at lab – record video</b>. The receipt is saved with the lab video.'}</p>` : ''}
       </section>
     </div>
@@ -410,6 +411,7 @@ async function sampleView(code) {
         <p class="hash" id="vspec${k}"></p>
         <ol class="log timeline">${s.events.filter((e) => e.videoOffsetMs != null && (e.video || 'collection') === sd.tag).sort((x, y) => x.videoOffsetMs - y.videoOffsetMs).map((e) => `<li><button data-k="${k}" data-t="${e.videoOffsetMs}">${new Date(e.videoOffsetMs).toISOString().slice(14, 19)}</button> ${esc(e.message)}</li>`).join('') || '<li class="muted">No events.</li>'}</ol></div>`).join('')}</div>
       ${sides.length > 1 ? '<div class="vsync"><button class="btn pri" id="vplay">▶ Play both</button><input type="range" id="vseek" min="0" max="1000" value="0" aria-label="Position in both videos"><span id="vtime" class="muted">0:00</span></div>' : ''}` : '<p class="muted">No video uploaded.</p>'}</section>`}
+    ${sigs.length ? `<section class="card" style="margin-top:16px"><h2>Signatures</h2><div class="photos">${sigs.map((g) => `<figure><img alt="Signature of the ${esc(g.meta?.signer || '')}" data-m="${g.id}" style="background:#fff;object-fit:contain"><figcaption>${g.meta?.signer === 'witness' ? 'Witness' : 'Sample collector'}</figcaption></figure>`).join('')}</div></section>` : ''}
     <section class="card" style="margin-top:16px"><h2>${photoMode ? 'Guided evidence photos' : 'Photos'} (${photos.length})</h2><div class="photos" id="photos">${photos.map(photoFig).join('') || '<p class="muted">None.</p>'}</div></section>
     ${extraPhotos.length ? `<section class="card" style="margin-top:16px"><h2>Lab & reprint photos (${extraPhotos.length})</h2><div class="photos">${extraPhotos.map(photoFig).join('')}</div></section>` : ''}
     <div class="grid2" style="margin-top:16px">
@@ -463,6 +465,16 @@ async function sampleView(code) {
     const off = Number(sd.list[sd.part].meta?.offsetMs || 0);
     sd.el.currentTime = Math.max(0, (Number(b.dataset.t) - off) / 1000); sd.el.play();
   }));
+  if ($('#proforma')) $('#proforma').onclick = async () => {
+    const b = $('#proforma'); b.disabled = true; b.textContent = 'Preparing…';
+    try {
+      const res = await fetch(`${API}/subs/${s.id}/proforma.pdf`, { headers: { Authorization: `Bearer ${S.token}` } });
+      if (!res.ok) throw new Error(`Download failed (${res.status})`);
+      const url = URL.createObjectURL(await res.blob());
+      const a = document.createElement('a'); a.href = url; a.download = `Proforma-${s.sampleCode}.pdf`; document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+    } catch (e) { alert(e.message); } finally { b.disabled = false; b.textContent = '⬇ Download proforma (PDF)'; }
+  };
   $('#verify').onclick = async () => {
     $('#integ').innerHTML = '<p class="muted">Checking…</p>';
     try {

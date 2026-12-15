@@ -9,6 +9,8 @@ import { requireRole } from '../auth.js';
 import { appendEvent, getSubRow, subDetail, evidence, sealPayload } from '../custody.js';
 import { tmpDir } from '../storage.js';
 import { acceptFile } from '../media.js';
+import { makeLabelToken } from '../labeltoken.js';
+import { buildProforma } from '../proforma.js';
 import { isPhotoMode, stagePhotos, STAGES, checkPhotoSeal } from '../photo.js';
 
 const r = Router();
@@ -86,6 +88,15 @@ r.put('/subs/:id/location', ah(async (req, res) => {
     await appendEvent(c, s.id, req.user.id, 'gps', `GPS ${lat.toFixed(6)}, ${lng.toFixed(6)} ±${Math.round(acc)} m${mocked ? ' (MOCK)' : ''}`, { data: { lat, lng, acc, mocked } });
   });
   res.json(await subDetail(await getSubRow('s.id', req.params.id, req.user)));
+}));
+
+// Proforma (test requisition + acknowledgement) as PDF
+r.get('/subs/:id/proforma.pdf', ah(async (req, res) => {
+  const d = await subDetail(await getSubRow('s.id', req.params.id, req.user));
+  const pdf = await buildProforma(d);
+  res.setHeader('Content-Type', 'application/pdf');
+  res.setHeader('Content-Disposition', `attachment; filename="Proforma-${d.sampleCode}.pdf"`);
+  res.send(pdf);
 }));
 
 // ── Collection points of a test: live GPS + one photo each (photo uploaded as kind 'point_photo' with pointId) ──
@@ -219,6 +230,7 @@ r.post('/subs/:id/prints', ah(async (req, res) => {
     return {
       printId: row.id,
       label: {
+        qr: makeLabelToken({ printId: row.id, code: s.sample_code, copy }),
         sampleCode: s.sample_code, copy, testName: s.test_name, txnNo: s.txn_no,
         place: `${s.village}, ${s.district}`, officer: `${req.user.name} (${req.user.emp_code})`,
         printedAt: row.printed_at.toISOString(), reprintNo: rp?.seq_no ?? 0, approvedBy: rp?.decided_name ?? null,
@@ -284,7 +296,7 @@ r.post('/subs/:id/seal', ah(async (req, res) => {
       d = distanceM(vg, { lat: s.gps_lat, lng: s.gps_lng });
     }
     const sealedAt = new Date();
-    const payload = sealPayload({ ...s, checklist, sealed_at: sealedAt, seal_no: extra.sealNo, witness: extra.witness }, ev.photos, ev.videos, ev.originalPrints, ev.points);
+    const payload = sealPayload({ ...s, checklist, sealed_at: sealedAt, seal_no: extra.sealNo, witness: extra.witness }, ev.photos, ev.videos, ev.originalPrints, ev.points, ev.signatures);
     const hash = sha256(payload);
     await c.query(`UPDATE sub_transactions SET status='sealed', step=5, checklist=$2, sealed_at=$3, seal_hash=$4,
       video_gps_lat=$5, video_gps_lng=$6, video_gps_accuracy=$7, video_distance_m=$8, seal_no=$9, witness=$10 WHERE id=$1`,

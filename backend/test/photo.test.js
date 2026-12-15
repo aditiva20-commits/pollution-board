@@ -70,12 +70,39 @@ test('photo-only collection: staged photos, seal number, witness, lab check', as
   assert.equal(r.status, 409); assert.match(r.data.error, /Label V/);
   assert.equal((await photo(ravi, sub.id, 'label_v')).status, 201);
   assert.equal((await photo(ravi, sub.id, 'witness')).status, 201);
+  // both signatures are required
+  r = await call(ravi, 'POST', `/subs/${sub.id}/seal`, { checklist, sealNo: 'TS-448812', witness: { name: 'Mohan Lal' } });
+  assert.match(r.data.error, /witness signature/);
+  assert.equal((await photo(ravi, sub.id, 'sig', { kind: 'signature', extra: { signer: 'nobody' } })).status, 400);
+  assert.equal((await photo(ravi, sub.id, 'sig', { kind: 'signature', extra: { signer: 'witness' } })).status, 201);
+  assert.equal((await photo(ravi, sub.id, 'sig', { kind: 'signature', extra: { signer: 'witness' } })).status, 201, 'signing again replaces');
+  r = await call(ravi, 'POST', `/subs/${sub.id}/seal`, { checklist, sealNo: 'TS-448812', witness: { name: 'Mohan Lal' } });
+  assert.match(r.data.error, /sample collector/);
+  assert.equal((await photo(ravi, sub.id, 'sig', { kind: 'signature', extra: { signer: 'collector' } })).status, 201);
   assert.equal((await call(ravi, 'POST', `/subs/${sub.id}/seal`, { checklist, witness: { name: 'Mohan Lal' } })).data.code, 'seal_no');
   assert.equal((await call(ravi, 'POST', `/subs/${sub.id}/seal`, { checklist, sealNo: 'TS-448812' })).data.code, 'witness');
   r = await call(ravi, 'POST', `/subs/${sub.id}/seal`, { checklist, sealNo: 'ts-448812', witness: { name: 'Mohan Lal', designation: 'Plant manager', mobile: '+91 98765 11111' } });
   assert.equal(r.status, 200, JSON.stringify(r.data));
   assert.equal(r.data.status, 'sealed'); assert.equal(r.data.sealNo, 'TS-448812'); assert.equal(r.data.witness.mobile, '9876511111');
   assert.equal(r.data.media.filter((m) => m.kind === 'photo').length, 7, 'the far-away sealed photo was replaced');
+  assert.equal(r.data.media.filter((m) => m.kind === 'signature').length, 2);
+
+  // protected QR on the labels
+  const prints = (await query(`SELECT id FROM label_prints WHERE sub_id=$1 AND copy='H'`, [sub.id])).rows;
+  const { makeLabelToken } = await import('../src/labeltoken.js');
+  const tok = makeLabelToken({ printId: prints[0].id, code: sub.sampleCode, copy: 'H' });
+  assert.ok(tok.startsWith('UPPCB1:') && !tok.includes(sub.sampleCode), 'sample code not readable in the QR');
+  let q = await call(ravi, 'POST', '/labels/resolve', { token: tok });
+  assert.equal(q.status, 200); assert.equal(q.data.sampleCode, sub.sampleCode); assert.equal(q.data.valid, true);
+  assert.equal((await call(ravi, 'POST', '/labels/resolve', { token: tok.slice(0, -3) + 'AAA' })).data.code, 'not_our_label', 'altered QR refused');
+  assert.equal((await call(ravi, 'POST', '/labels/resolve', { token: sub.sampleCode })).status, 400);
+
+  // proforma PDF
+  const pf = await fetch(`${base}/subs/${sub.id}/proforma.pdf`, { headers: { Authorization: `Bearer ${ravi}` } });
+  assert.equal(pf.status, 200); assert.equal(pf.headers.get('content-type'), 'application/pdf');
+  const pdf = Buffer.from(await pf.arrayBuffer());
+  assert.equal(pdf.subarray(0, 4).toString(), '%PDF');
+  (await import('node:fs')).writeFileSync('/tmp/proforma-test.pdf', pdf);
   await assert.rejects(query(`UPDATE collection_points SET name='x' WHERE sub_id=$1`, [sub.id]), /immutable/);
   assert.ok(!r.data.flags.some((f) => /m from the sample point/.test(f)), JSON.stringify(r.data.flags));
   assert.ok(r.data.events.some((e) => /re-taken/.test(e.message)));

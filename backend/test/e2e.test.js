@@ -108,7 +108,9 @@ test('full custody workflow with tamper protections', async () => {
   assert.equal((await call(priya, 'PUT', `/subs/${water.id}/details`, { fields: {} })).status, 403, 'not her test');
 
   // --- details, GPS
-  const fields = { waterBody: 'Gomti', point: 'Downstream', depthM: '0.3', container: 'PET 1 L', volumeMl: '1000', preservative: 'None (ice box 4 °C)', tempC: '22' };
+  const fields = { waterBody: 'Gomti', point: 'Downstream', depthM: '0.3', container: 'PET 1 L', volumeMl: '1000', preservative: 'None (ice box 4 °C)', tempC: '22',
+    sampleCategory: 'Surface water', sampleType: 'Grab', params: 'pH, BOD, COD, DO, faecal coliforms', weather: 'Clear', colour: 'Turbid', intensity: 'Moderate',
+    odour: 'H2S', effluentNearby: 'Moderate', humanActivity: 'Fishing' };
   assert.equal((await call(ravi, 'PUT', `/subs/${water.id}/details`, { fields: { ...fields, point: 'Somewhere' } })).status, 400);
   assert.equal((await call(ravi, 'PUT', `/subs/${water.id}/details`, { fields, remarks: 'Foul smell, dark colour' })).status, 200);
   assert.equal((await call(ravi, 'PUT', `/subs/${water.id}/location`, { lat: 26.87, lng: 80.93, accuracy: 400 })).status, 400, 'weak GPS rejected');

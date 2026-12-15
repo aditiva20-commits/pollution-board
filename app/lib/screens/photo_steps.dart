@@ -9,7 +9,9 @@ import '../services/printer_service.dart';
 import '../theme.dart';
 import '../util.dart';
 import '../widgets/common.dart';
+import '../session.dart';
 import '../widgets/reprint_dialog.dart';
+import '../widgets/signature_pad.dart';
 import 'photo_capture_screen.dart';
 import 'settings_screen.dart';
 
@@ -246,7 +248,8 @@ class _PhotoSealStepState extends State<PhotoSealStep> {
     final need = ['H', 'V'].where((c) => !issued.contains(c)).toList();
     final rp = _openReprint;
     final allPhotos = afterStages.every((st) => map[st.key] != null);
-    final ready = need.isEmpty && rp == null && allPhotos && _sealNo.text.trim().length >= 3 && _wName.text.trim().length >= 2 && checklist.keys.every((k) => _checks[k] == true);
+    final signed = SignatureField.of(s, 'witness') != null && SignatureField.of(s, 'collector') != null;
+    final ready = need.isEmpty && rp == null && allPhotos && signed && _sealNo.text.trim().length >= 3 && _wName.text.trim().length >= 2 && checklist.keys.every((k) => _checks[k] == true);
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       const PrinterPanel(),
       SectionCard(
@@ -343,6 +346,14 @@ class _PhotoSealStepState extends State<PhotoSealStep> {
           const SizedBox(height: 10),
           TextField(controller: _wMobile, keyboardType: TextInputType.phone, decoration: const InputDecoration(labelText: 'Witness mobile', prefixIcon: Icon(Icons.phone_android), prefixText: '+91 ')),
           const SizedBox(height: 12),
+          SignatureField(
+            sub: s,
+            signer: 'witness',
+            title: 'Signature of the witness',
+            name: _wName.text.trim().isEmpty ? null : _wName.text.trim(),
+            reload: widget.reload,
+          ),
+          const SizedBox(height: 12),
           StageTile(
             stage: afterStages[2],
             number: 7,
@@ -379,6 +390,19 @@ class _PhotoSealStepState extends State<PhotoSealStep> {
               title: Text(e.value, style: const TextStyle(fontSize: 14)),
             ),
           const SizedBox(height: 8),
+          SignatureField(
+            sub: s,
+            signer: 'collector',
+            title: 'Signature of the sample collector',
+            name: '${Session.I.name} (${Session.I.user?['empCode'] ?? ''})',
+            reload: widget.reload,
+          ),
+          if (!signed)
+            const Padding(
+              padding: EdgeInsets.only(top: 6),
+              child: Text('Both signatures (witness and sample collector) are needed to seal.', style: TextStyle(color: Gov.muted, fontSize: 12.5)),
+            ),
+          const SizedBox(height: 12),
           FilledButton.icon(
             style: FilledButton.styleFrom(backgroundColor: Gov.green, minimumSize: const Size.fromHeight(54)),
             onPressed: ready && !_sealing ? _seal : null,

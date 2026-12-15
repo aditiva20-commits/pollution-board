@@ -218,6 +218,13 @@ class Api {
     } catch (_) {}
   }
 
+  /// Raw bytes of an authenticated GET (e.g. the proforma PDF).
+  Future<Uint8List> getBytes(String path) async {
+    final res = await _client.get(Uri.parse('$baseUrl$path'), headers: authHeader).timeout(const Duration(seconds: 60));
+    if (res.statusCode != 200) throw ApiException(res.statusCode, 'download', 'Download failed (${res.statusCode})');
+    return res.bodyBytes;
+  }
+
   /// Download a media file to a local path (used on Windows to open videos externally).
   Future<void> download(String mediaId, File target) async {
     final res = await _client.get(Uri.parse(mediaUrl(mediaId)), headers: authHeader);

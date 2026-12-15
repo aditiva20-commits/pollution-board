@@ -4,7 +4,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 
-import 'code128.dart';
+import 'package:qr/qr.dart';
 
 class RenderedLabel {
   final ui.Image landscape; // as read by people: wide label
@@ -18,7 +18,7 @@ class LabelRenderer {
   /// [paperDots] = printable width of the thermal head (384 for 58 mm, 576 for 80 mm).
   static Future<RenderedLabel> render(Map<String, dynamic> label, {int paperDots = 384}) async {
     final h = paperDots.toDouble();
-    // 100 mm long label on 58 mm paper: room for a barcode with 3-dot (0.375 mm) bars that phones read easily
+    // 100 mm long label on 58 mm paper: a protected QR on the left, details on the right
     final w = (h * 800 / 384).roundToDouble();
     final k = h / 384.0;
     final rec = ui.PictureRecorder();
@@ -53,30 +53,36 @@ class LabelRenderer {
     c.drawRect(Rect.fromLTWH(W - 88, 10, 78, 78), black);
     text(copy, W - 49, 14, 60, bold: true, color: Colors.white, maxW: 78, align: TextAlign.center);
 
-    // Barcode drawn in real printer dots (no scaling): every module is a whole number of dots (min 3),
-    // and each bar is 1 dot narrower to cancel thermal ink spread. 10-module quiet zone on each side.
-    final widths = Code128.widths(code);
-    final mods = widths.fold<int>(0, (a, b) => a + b);
-    final m = math.max(3, ((w - 40 * k) / (mods + 20)).floor());
-    final shave = m >= 3 ? 1 : 0;
+    // Protected QR: carries only an encrypted token ("UPPCB1:…") that the Pollution Board app
+    // can open; a normal camera / QR app shows meaningless text. Drawn in whole printer dots.
+    final payload = (label['qr'] as String?) ?? code;
+    final qr = QrImage(QrCode.fromData(data: payload, errorCorrectLevel: QrErrorCorrectLevel.M));
+    final n = qr.moduleCount;
+    final avail = (H - 100 - 14) * k; // below the header, in dots
+    final m = math.max(3, (avail / (n + 4)).floor()); // 2-module quiet zone each side
     c.save();
     c.scale(1 / k);
-    var x = ((w - mods * m) / 2).floorToDouble();
-    final top = (96 * k).roundToDouble(), barH = (146 * k).roundToDouble();
-    for (var i = 0; i < widths.length; i++) {
-      final bw = (widths[i] * m).toDouble();
-      if (i.isEven) c.drawRect(Rect.fromLTWH(x, top, bw - shave, barH), black);
-      x += bw;
+    final qx = (16 * k).roundToDouble() + 2 * m, qy = (98 * k).roundToDouble() + 2 * m;
+    for (var r = 0; r < n; r++) {
+      for (var col = 0; col < n; col++) {
+        if (qr.isDark(r, col)) c.drawRect(Rect.fromLTWH(qx + col * m, qy + r * m, m.toDouble(), m.toDouble()), black);
+      }
     }
     c.restore();
-    text(code, W / 2, 248, 30, bold: true, maxW: W - 20, align: TextAlign.center);
-    text('${label['testName']} · ${label['place']}', 18, 292, 19, maxW: reprint > 0 ? W - 270 : W - 30);
+    final tx = 16 + (n + 4) * m / k + 12;
+    final tw = W - tx - 14;
+    text('Sample code', tx, 104, 16, color: const Color(0xFF555555), maxW: tw);
+    text(code, tx, 124, 32, bold: true, maxW: tw);
+    text('${label['testName']}', tx, 176, 20, bold: true, maxW: tw);
+    text('${label['place']}', tx, 204, 18, maxW: tw);
     final at = DateTime.tryParse(label['printedAt'] as String? ?? '')?.toLocal();
-    text('${at != null ? _stamp(at) : ''} · ${label['officer']}', 18, 322, 18, maxW: reprint > 0 ? W - 270 : W - 30);
+    text(at != null ? _stamp(at) : '', tx, 232, 18, maxW: tw);
+    text('${label['officer']}', tx, 258, 18, maxW: tw);
+    text('Scan only with the Pollution Board app', tx, 352, 14, color: const Color(0xFF555555), maxW: tw);
     if (reprint > 0) {
-      c.drawRect(Rect.fromLTWH(W - 244, 284, 232, 66), black);
-      text('REPRINT #$reprint', W - 232, 290, 23, bold: true, color: Colors.white, maxW: 220);
-      text('Approved: ${label['approvedBy'] ?? ''}', W - 232, 322, 16, color: Colors.white, maxW: 220);
+      c.drawRect(Rect.fromLTWH(tx, 284, math.min(232, tw), 60), black);
+      text('REPRINT #$reprint', tx + 10, 288, 22, bold: true, color: Colors.white, maxW: math.min(220, tw - 10));
+      text('Approved: ${label['approvedBy'] ?? ''}', tx + 10, 318, 15, color: Colors.white, maxW: math.min(220, tw - 10));
     }
 
     final land = await rec.endRecording().toImage(w.toInt(), h.toInt());
