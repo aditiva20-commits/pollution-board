@@ -12,6 +12,7 @@ import '../services/osm_direct.dart';
 import '../util.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/picker_field.dart';
 import 'txn_screen.dart';
 
 const _other = '__other__';
@@ -447,11 +448,11 @@ class _NewTxnScreenState extends State<NewTxnScreen> {
             SectionCard(
               title: 'Purpose of the visit',
               icon: Icons.flag_outlined,
-              child: DropdownButtonFormField<String>(
+              child: PickerField<String>(
+                label: 'Purpose',
+                sheetTitle: 'Purpose of the visit',
                 value: _purpose,
-                isExpanded: true,
-                decoration: const InputDecoration(labelText: 'Purpose'),
-                items: [for (final p in _purposes) DropdownMenuItem(value: p, child: Text(p))],
+                options: [for (final p in _purposes) PickOption(p, p)],
                 onChanged: (v) => setState(() => _purpose = v),
               ),
             ),

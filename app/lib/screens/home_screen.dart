@@ -10,6 +10,7 @@ import '../services/pending_uploads.dart';
 import '../session.dart';
 import '../util.dart';
 import '../widgets/common.dart';
+import '../widgets/picker_field.dart';
 import 'approvals_screen.dart';
 import 'lab_screen.dart';
 import 'new_txn_screen.dart';
@@ -25,6 +26,7 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
+  String? _openTxn; // only one collection's tests are folded out at a time
   final _listKey = GlobalKey();
   List<Json> _txns = [];
   int _pendingApprovals = 0;
@@ -101,14 +103,11 @@ class _HomeScreenState extends State<HomeScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             const Text('Filter collections', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w800, color: Gov.navy)),
             const SizedBox(height: 16),
-            DropdownButtonFormField<String?>(
+            PickerField<String?>(
+              label: 'City / district',
+              icon: Icons.location_city,
               value: district,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'City / district', prefixIcon: Icon(Icons.location_city)),
-              items: [
-                const DropdownMenuItem<String?>(value: null, child: Text('All cities')),
-                for (final d in _districts) DropdownMenuItem<String?>(value: d, child: Text(d)),
-              ],
+              options: [const PickOption<String?>(null, 'All cities'), for (final d in _districts) PickOption<String?>(d, d)],
               onChanged: (v) => set(() => district = v),
             ),
             const SizedBox(height: 12),
@@ -135,13 +134,13 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
             ),
             const SizedBox(height: 12),
-            DropdownButtonFormField<String?>(
+            PickerField<String?>(
+              label: 'Sample type',
+              icon: Icons.science_outlined,
               value: test,
-              isExpanded: true,
-              decoration: const InputDecoration(labelText: 'Sample type', prefixIcon: Icon(Icons.science_outlined)),
-              items: [
-                const DropdownMenuItem<String?>(value: null, child: Text('All sample types')),
-                for (final t in _testTypes) DropdownMenuItem<String?>(value: t['code'] as String, child: Text(t['name'] as String)),
+              options: [
+                const PickOption<String?>(null, 'All sample types'),
+                for (final t in _testTypes) PickOption<String?>(t['code'] as String, t['name'] as String, badge: t['short'] as String?),
               ],
               onChanged: (v) => set(() => test = v),
             ),
@@ -391,7 +390,14 @@ class _HomeScreenState extends State<HomeScreen> {
                   final cols = c.maxWidth >= 720 ? 2 : 1;
                   final w = (c.maxWidth - (cols - 1) * 12) / cols;
                   return Wrap(spacing: 12, children: [
-                    for (final t in _txns) SizedBox(width: w, child: _TxnCard(t, onTap: () => _open(TxnScreen(txnId: t['id'] as String)))),
+                    for (final t in _txns)
+                      SizedBox(
+                        width: w,
+                        child: _TxnCard(t,
+                            open: _openTxn == t['id'],
+                            onToggle: () => setState(() => _openTxn = _openTxn == t['id'] ? null : t['id'] as String),
+                            onTap: () => _open(TxnScreen(txnId: t['id'] as String))),
+                      ),
                   ]);
                 }),
                 const OfficialFooter(),
@@ -423,19 +429,15 @@ class _Tile extends StatelessWidget {
       );
 }
 
-class _TxnCard extends StatefulWidget {
+/// A collection on the home list. Its tests fold out; only one collection is open at a time.
+class _TxnCard extends StatelessWidget {
   final Json t;
   final VoidCallback onTap;
-  const _TxnCard(this.t, {required this.onTap});
-  @override
-  State<_TxnCard> createState() => _TxnCardState();
-}
-
-class _TxnCardState extends State<_TxnCard> {
-  bool _open = false;
+  final bool open;
+  final VoidCallback onToggle;
+  const _TxnCard(this.t, {required this.onTap, required this.open, required this.onToggle});
   @override
   Widget build(BuildContext context) {
-    final t = widget.t;
     final subs = (t['subs'] as List).cast<Map>();
     final sealed = subs.where((s) => s['status'] == 'sealed').length;
     final points = ((t['points'] as List?) ?? const []).length;
@@ -444,7 +446,7 @@ class _TxnCardState extends State<_TxnCard> {
       margin: const EdgeInsets.only(bottom: 10),
       child: InkWell(
         borderRadius: BorderRadius.circular(14),
-        onTap: widget.onTap,
+        onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.fromLTRB(14, 14, 14, 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -462,7 +464,7 @@ class _TxnCardState extends State<_TxnCard> {
             // tests stay folded away until asked for
             InkWell(
               borderRadius: BorderRadius.circular(8),
-              onTap: subs.isEmpty ? null : () => setState(() => _open = !_open),
+              onTap: subs.isEmpty ? null : onToggle,
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
                 child: Row(children: [
@@ -474,11 +476,11 @@ class _TxnCardState extends State<_TxnCard> {
                       style: const TextStyle(fontWeight: FontWeight.w700, color: Gov.navy, fontSize: 13.5),
                     ),
                   ),
-                  if (subs.isNotEmpty) Icon(_open ? Icons.expand_less : Icons.expand_more, color: Gov.navy),
+                  if (subs.isNotEmpty) Icon(open ? Icons.expand_less : Icons.expand_more, color: Gov.navy),
                 ]),
               ),
             ),
-            if (_open)
+            if (open)
               Padding(
                 padding: const EdgeInsets.only(bottom: 6),
                 child: Wrap(spacing: 6, runSpacing: 6, children: [

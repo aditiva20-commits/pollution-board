@@ -14,6 +14,7 @@ import '../services/printer_service.dart';
 import '../session.dart';
 import '../util.dart';
 import '../widgets/common.dart';
+import '../widgets/picker_field.dart';
 import 'recorder_screen.dart';
 import 'settings_screen.dart';
 
@@ -63,11 +64,11 @@ class _DetailsStepState extends State<DetailsStep> {
       case 'select':
         final opts = (f['options'] as List).cast<String>();
         final cur = _c[key]!.text;
-        return DropdownButtonFormField<String>(
+        return PickerField<String>(
+          label: label,
+          sheetTitle: '${f['label']}',
           value: opts.contains(cur) ? cur : null,
-          isExpanded: true,
-          decoration: InputDecoration(labelText: label),
-          items: [for (final o in opts) DropdownMenuItem(value: o, child: Text(o))],
+          options: [for (final o in opts) PickOption(o, o)],
           onChanged: (v) => _c[key]!.text = v ?? '',
           validator: validator,
         );

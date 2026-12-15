@@ -11,7 +11,7 @@ const MAX_TRIES = 5;
 
 /** Public: list of regions for the login screen */
 r.get('/regions', ah(async (_req, res) => {
-  const { rows } = await query('SELECT code, name, lat, lng FROM regions WHERE active ORDER BY name');
+  const { rows } = await query('SELECT code, name, address, lat, lng FROM regions WHERE active ORDER BY name');
   res.json(rows);
 }));
 

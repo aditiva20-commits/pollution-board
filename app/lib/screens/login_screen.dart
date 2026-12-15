@@ -9,6 +9,7 @@ import '../session.dart';
 import '../edition.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/picker_field.dart';
 import 'settings_screen.dart';
 
 /// Sign-in with regional area + registered mobile number + one-time code (no passwords).
@@ -182,11 +183,15 @@ class _LoginScreenState extends State<LoginScreen> {
                   if (_loadingRegions)
                     const LinearProgressIndicator()
                   else
-                    DropdownButtonFormField<String>(
+                    PickerField<String>(
+                      label: 'Regional office',
+                      sheetTitle: 'Choose your regional office',
+                      icon: Icons.account_balance_outlined,
                       value: _region,
-                      isExpanded: true,
-                      decoration: const InputDecoration(labelText: 'Regional area', prefixIcon: Icon(Icons.map_outlined)),
-                      items: [for (final r in _regions) DropdownMenuItem(value: r['code'] as String, child: Text(r['name'] as String))],
+                      options: [
+                        for (final r in _regions)
+                          PickOption(r['code'] as String, officeName(r['name'] as String), subtitle: r['address'] as String?, badge: r['code'] as String),
+                      ],
                       onChanged: (v) => setState(() => _region = v),
                     ),
                   const SizedBox(height: 14),

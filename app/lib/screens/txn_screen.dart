@@ -18,7 +18,7 @@ class TxnScreen extends StatefulWidget {
 
 class _TxnScreenState extends State<TxnScreen> {
   Json? _t;
-  final Set<String> _openTests = {}; // tests are folded until tapped
+  String? _openTest; // tests are folded until tapped; opening one closes the others
   bool _loading = true;
   Object? _error;
 
@@ -167,8 +167,8 @@ class _TxnScreenState extends State<TxnScreen> {
                   txnId: widget.txnId,
                   testCode: e.key,
                   samples: e.value,
-                  open: _openTests.contains(e.key),
-                  onToggle: () => setState(() => _openTests.contains(e.key) ? _openTests.remove(e.key) : _openTests.add(e.key)),
+                  open: _openTest == e.key,
+                  onToggle: () => setState(() => _openTest = _openTest == e.key ? null : e.key),
                   onChanged: _load,
                 ),
             ]),
