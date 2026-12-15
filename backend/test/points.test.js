@@ -38,7 +38,7 @@ test('establishment → tests → collection points with GPS and a photo each', 
   assert.equal(t.status, 201, JSON.stringify(t.data));
   assert.equal(t.data.subs.length, 1); assert.deepEqual(t.data.points, []);
   const r = await call(ravi, 'POST', `/transactions/${t.data.id}/tests`, { tests: ['GROUND_WATER', 'SOIL'] });
-  assert.equal(r.status, 201); assert.equal(r.data.subs.length, 3);
+  assert.equal(r.status, 201); assert.equal(r.data.subs.length, 2, 'a test type already added is not added twice');
   const soil = r.data.subs.find((s) => s.testCode === 'SOIL');
 
   // points: GPS required; adding the first point starts the test and sets the sample point
@@ -70,8 +70,17 @@ test('establishment → tests → collection points with GPS and a photo each', 
   assert.equal(list.data[0].subs.find((s) => s.id === soil.id).pointCount, 1);
 
   // seal needs points with photos (checked before the rest of the checklist)
-  const soil2 = r.data.subs.find((s) => s.testCode === 'SOIL' && s.id !== soil.id);
-  await call(ravi, 'POST', `/subs/${soil2.id}/claim`);
+  // a new collection point of the same test becomes its own sample
+  const np = await call(ravi, 'POST', `/transactions/${t.data.id}/test-points`, { testCode: 'SOIL', name: 'Lawn west', gps: { lat: 26.8009, lng: 80.8599, accuracy: 7 } });
+  assert.equal(np.status, 201, JSON.stringify(np.data));
+  const soil2 = np.data;
+  assert.notEqual(soil2.id, soil.id); assert.match(soil2.sampleCode, /-SL2$/); assert.equal(soil2.status, 'in_progress');
+  assert.equal(soil2.points.length, 1); assert.equal(soil2.points[0].name, 'Lawn west');
+  // the untouched groundwater test is used for its first point instead of making another
+  const gw = await call(ravi, 'POST', `/transactions/${t.data.id}/test-points`, { testCode: 'GROUND_WATER', name: 'Borewell 1', gps: { lat: 26.8, lng: 80.86, accuracy: 5 } });
+  assert.equal(gw.data.id, r.data.subs.find((s) => s.testCode === 'GROUND_WATER').id);
+  const tx2 = await call(ravi, 'GET', `/transactions/${t.data.id}`);
+  assert.equal(tx2.data.subs.length, 3); assert.equal(tx2.data.subs.find((s) => s.id === gw.data.id).firstPoint.name, 'Borewell 1');
   assert.equal((await call(ravi, 'PUT', `/subs/${soil2.id}/details`, { fields: { depthCm: '15', landUse: 'Industrial premises', pattern: 'Grab', cores: '5', suspected: '', weightG: '500' } })).status, 200);
   const sealTry = await call(ravi, 'POST', `/subs/${soil2.id}/seal`, {});
   assert.equal(sealTry.status, 409); assert.match(sealTry.data.error, /collection point/);

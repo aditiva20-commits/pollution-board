@@ -14,7 +14,7 @@ r.get('/test-types', ah(async (_req, res) => {
 const PURPOSES = ['Routine survey', 'Complaint', 'Consent / compliance monitoring', 'Enforcement', 'Research', 'Court directed'];
 r.get('/purposes', (_req, res) => res.json(PURPOSES));
 
-async function createSub(client, txn, testCode, actorId, pointId = null, pointsRequired = false) {
+export async function createSub(client, txn, testCode, actorId, pointId = null, pointsRequired = false) {
   const t = (await client.query('SELECT code, short FROM test_types WHERE code=$1 AND active', [testCode])).rows[0];
   if (!t) throw bad(`Unknown test type ${testCode}`);
   await client.query('SELECT 1 FROM transactions WHERE id=$1 FOR UPDATE', [txn.id]);
@@ -33,7 +33,9 @@ const listSql = `
       'pendingReprints', (SELECT count(*) FROM reprint_requests rr WHERE rr.sub_id=s.id AND rr.status='pending'),
       'approvedReprints', (SELECT count(*) FROM reprint_requests rr WHERE rr.sub_id=s.id AND rr.status='approved'),
       'received', EXISTS(SELECT 1 FROM lab_receipts l WHERE l.sub_id=s.id), 'pointId', s.point_id,
-      'pointCount', (SELECT count(*) FROM collection_points cp WHERE cp.sub_id=s.id))
+      'pointCount', (SELECT count(*) FROM collection_points cp WHERE cp.sub_id=s.id),
+      'firstPoint', (SELECT json_build_object('id', cp.id, 'name', cp.name, 'description', cp.description, 'photoId', cp.photo_media_id,
+         'gps', json_build_object('lat', cp.lat, 'lng', cp.lng, 'accuracy', cp.accuracy)) FROM collection_points cp WHERE cp.sub_id=s.id ORDER BY cp.seq LIMIT 1))
       ORDER BY s.created_at) FILTER (WHERE s.id IS NOT NULL), '[]') AS subs,
     (SELECT coalesce(json_agg(json_build_object('id', p.id, 'seq', p.seq, 'name', p.name, 'description', p.description,
        'gps', json_build_object('lat', p.lat, 'lng', p.lng, 'accuracy', p.accuracy, 'mocked', p.mocked), 'createdAt', p.created_at) ORDER BY p.seq), '[]')
@@ -181,7 +183,11 @@ r.post('/transactions/:id/tests', requireRole('officer', 'supervisor'), ah(async
   assertRegion(req.user, t.region_code);
   const tests = Array.isArray(req.body.tests) ? [...new Set(req.body.tests.map(String))] : [];
   if (!tests.length) throw bad('Choose at least one test');
-  await tx(async (c) => { for (const code of tests) await createSub(c, t, code, req.user.id, null, true); });
+  // one entry per test type: its collection points are added inside it (each becomes its own sample)
+  await tx(async (c) => {
+    const have = new Set((await c.query('SELECT DISTINCT test_code FROM sub_transactions WHERE txn_id=$1', [t.id])).rows.map((x) => x.test_code));
+    for (const code of tests) if (!have.has(code)) await createSub(c, t, code, req.user.id, null, true);
+  });
   const { rows } = await query(`${listSql} WHERE t.id=$1 GROUP BY t.id, u.name`, [t.id]);
   res.status(201).json(txnOut(rows[0]));
 }));

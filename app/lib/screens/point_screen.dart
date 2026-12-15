@@ -11,17 +11,26 @@ import '../util.dart';
 import '../widgets/common.dart';
 import 'photo_capture_screen.dart';
 
-/// Add a collection point to a test: live GPS + a name, then straight to the camera for its photo.
-/// Returns true when the point was saved (with or without its photo).
+/// Add a collection point: live GPS + a name, then straight to the camera for its photo.
+/// [PointScreen.forTest] makes the point a new sample of that test at the establishment.
+/// Returns the sample (with the new point) when saved, null when cancelled.
 class PointScreen extends StatefulWidget {
-  final Json sub;
-  const PointScreen({super.key, required this.sub});
+  final Json? sub;
+  final String? txnId, testCode;
+  final String testName;
+  final int number;
+  PointScreen({super.key, required Json this.sub})
+      : txnId = null,
+        testCode = null,
+        testName = '${sub['testName']}',
+        number = (((sub['points'] as List?) ?? const []).length) + 1;
+  const PointScreen.forTest({super.key, required String this.txnId, required String this.testCode, required this.testName, required this.number}) : sub = null;
   @override
   State<PointScreen> createState() => _PointScreenState();
 }
 
 class _PointScreenState extends State<PointScreen> {
-  late final _name = TextEditingController(text: 'Collection point ${(((widget.sub['points'] as List?) ?? const []).length) + 1}');
+  late final _name = TextEditingController(text: 'Collection point ${widget.number}');
   final _desc = TextEditingController();
   GeoFix? _fix;
   String? _gpsError;
@@ -62,16 +71,15 @@ class _PointScreenState extends State<PointScreen> {
     if (!_gpsOk) return showMsg(context, 'Wait for a GPS fix of ±${AppConfig.gpsMaxAccuracyM.round()} m or better', error: true);
     setState(() => _busy = true);
     try {
-      final sub = Json.from(await Api.I.post('/subs/${widget.sub['id']}/points', {
-        'name': _name.text.trim(),
-        'description': _desc.text.trim(),
-        'gps': _fix!.toJson(),
-      }) as Map);
+      final body = {'name': _name.text.trim(), 'description': _desc.text.trim(), 'gps': _fix!.toJson()};
+      final sub = Json.from(await (widget.sub != null
+          ? Api.I.post('/subs/${widget.sub!['id']}/points', body)
+          : Api.I.post('/transactions/${widget.txnId}/test-points', {...body, 'testCode': widget.testCode})) as Map);
       final point = Json.from(((sub['points'] as List).last) as Map);
       if (!mounted) return;
       _gpsTimer?.cancel();
       await takePointPhoto(context, sub, point);
-      if (mounted) Navigator.pop(context, true);
+      if (mounted) Navigator.pop(context, sub);
     } catch (e) {
       if (mounted) showMsg(context, e, error: true);
     } finally {
@@ -83,7 +91,7 @@ class _PointScreenState extends State<PointScreen> {
   Widget build(BuildContext context) {
     final f = _fix;
     return Scaffold(
-      appBar: PbBar(title: Text('Collection point · ${widget.sub['testName']}')),
+      appBar: PbBar(title: Text('Collection point ${widget.number} · ${widget.testName}')),
       body: Column(children: [
         const WizardHeader(step: 0, titles: ['Location of the point', 'Photo of the point']),
         Expanded(
@@ -167,7 +175,7 @@ class CollectionPoints extends StatelessWidget {
       if (pts.isEmpty)
         const Padding(
           padding: EdgeInsets.only(bottom: 10),
-          child: Text('No collection point yet. Add every spot this sample is taken from – each with its live location and one photo.',
+          child: Text('Add the spot this sample is taken from – its live location and one photo.',
               style: TextStyle(color: Gov.muted)),
         ),
       for (final p in pts)
@@ -226,14 +234,15 @@ class CollectionPoints extends StatelessWidget {
             ),
           ]),
         ),
-      if (canEdit)
+      // one collection point per sample; more points of the same test are added on the collection screen
+      if (canEdit && pts.isEmpty)
         OutlinedButton.icon(
           onPressed: () async {
-            final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => PointScreen(sub: sub)));
-            if (ok == true) await reload();
+            final ok = await Navigator.push<Json>(context, MaterialPageRoute(builder: (_) => PointScreen(sub: sub)));
+            if (ok != null) await reload();
           },
           icon: const Icon(Icons.add_location_alt),
-          label: Text(pts.isEmpty ? 'Add collection point' : 'Add another collection point'),
+          label: const Text('Add collection point'),
         ),
     ]);
   }

@@ -46,17 +46,19 @@ final site = {
   'createdAt': '2026-12-09T04:30:00.000Z',
 };
 
-J subRow(String id, String code, String test, String short, String status, {String? officerName, int pending = 0, bool received = false, String? point}) =>
-    {'pointId': point, 'pointCount': point == null ? 0 : 2, 'id': id, 'testCode': test, 'testName': testTypes.firstWhere((t) => t['code'] == test)['name'], 'testShort': short, 'sampleCode': code, 'status': status,
+J subRow(String id, String code, String test, String short, String status, {String? officerName, int pending = 0, bool received = false, String? point, String? at, String? desc}) =>
+    {'pointId': point, 'pointCount': at == null ? 0 : 1,
+      if (at != null) 'firstPoint': {'id': 'cp$id', 'name': at, 'description': desc, 'photoId': 'pm$id', 'gps': {'lat': 26.771198, 'lng': 80.880171, 'accuracy': 4.2}}, 'id': id, 'testCode': test, 'testName': testTypes.firstWhere((t) => t['code'] == test)['name'], 'testShort': short, 'sampleCode': code, 'status': status,
       'officer': officerName, 'pendingReprints': pending, 'approvedReprints': 0, 'received': received};
 
 final txn = <String, dynamic>{
   'id': 't1', 'txnNo': 'LKO2612-0042', 'regionCode': 'LKO', 'purpose': 'Consent / compliance monitoring', 'site': site, 'evidenceMode': mode,
   'createdBy': 'Ravi Kumar', 'createdAt': at(0),
   'subs': [
-    subRow('s1', 'LKO2612-0042-EF1', 'EFFLUENT', 'EF', 'in_progress', officerName: 'Ravi Kumar', point: 'p1'),
-    subRow('s3', 'LKO2612-0042-SL1', 'SOIL', 'SL', 'open', point: 'p1'),
-    subRow('s2', 'LKO2612-0042-GW1', 'GROUND_WATER', 'GW', 'sealed', officerName: 'Priya Sharma', point: 'p2'),
+    subRow('s1', 'LKO2612-0042-EF1', 'EFFLUENT', 'EF', 'in_progress', officerName: 'Ravi Kumar', at: 'Final discharge drain', desc: 'Outfall behind the ETP'),
+    subRow('s4', 'LKO2612-0042-EF2', 'EFFLUENT', 'EF', 'sealed', officerName: 'Ravi Kumar', at: 'ETP inlet sump'),
+    subRow('s3', 'LKO2612-0042-SL1', 'SOIL', 'SL', 'open'),
+    subRow('s2', 'LKO2612-0042-GW1', 'GROUND_WATER', 'GW', 'sealed', officerName: 'Priya Sharma', at: 'Borewell near gate 2'),
   ],
   'points': [
     {'id': 'p1', 'seq': 1, 'name': 'Final discharge drain', 'description': 'Outfall behind the ETP, before the open nala', 'gps': {'lat': 26.771198, 'lng': 80.880171, 'accuracy': 4.2, 'mocked': false}},

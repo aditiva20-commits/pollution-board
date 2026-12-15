@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../api.dart';
 import '../config.dart';
 import '../services/pending_uploads.dart';
+import '../theme.dart';
 import '../session.dart';
 import '../util.dart';
 import '../widgets/common.dart';
@@ -99,6 +100,15 @@ class _SubScreenState extends State<SubScreen> {
         Text('${s['txnNo']} · ${(s['site'] as Map)['name']}', style: TextStyle(color: Theme.of(context).hintColor)),
         const SizedBox(height: 2),
         Text('${s['testName']} sample', style: Theme.of(context).textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w800)),
+        if (((s['points'] as List?) ?? const []).isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Row(children: [
+              const Icon(Icons.place, size: 18, color: Gov.saffron),
+              const SizedBox(width: 4),
+              Expanded(child: Text('${((s['points'] as List).first as Map)['name']}', style: const TextStyle(fontWeight: FontWeight.w700, color: Gov.navy))),
+            ]),
+          ),
         const SizedBox(height: 6),
         Row(children: [Expanded(child: Text(s['sampleCode'] as String, style: const TextStyle(fontWeight: FontWeight.w700))), StatusChip.forSub(s)]),
         const SizedBox(height: 8),
