@@ -27,6 +27,21 @@ class _TxnScreenState extends State<TxnScreen> {
     _load();
   }
 
+  Future<void> _load() async {
+    setState(() {
+      _loading = _t == null;
+      _error = null;
+    });
+    try {
+      final t = await Api.I.getMap('/transactions/${widget.txnId}');
+      if (mounted) setState(() => _t = t);
+    } catch (e) {
+      if (mounted) setState(() => _error = e);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
   /// Add more tests to this establishment (several at once).
   Future<void> _addTests() async {
     List<Json> types;
