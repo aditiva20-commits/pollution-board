@@ -213,6 +213,8 @@ class _LoginScreenState extends State<LoginScreen> {
                         ? 'Test mode – no SMS or email is set up on the server yet.'
                         : otp['channel'] == 'fixed'
                             ? 'Enter the sign-in code.'
+                            : otp['channel'] == 'personal'
+                            ? 'Enter your personal ${otp['codeLength'] ?? 6}-digit sign-in code (given to you by the administrator).'
                             : 'We sent a ${otp['codeLength'] ?? 6}-digit code to ${otp['sentTo']}${otp['channel'] == 'email' ? ' (email)' : ''}.',
                     textAlign: TextAlign.center,
                   ),

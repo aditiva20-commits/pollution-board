@@ -21,6 +21,8 @@ export const otpSettings = () => {
 
 export const newCode = () => String(crypto.randomInt(0, 1_000_000)).padStart(6, '0');
 export const hashCode = (id, code) => crypto.createHmac('sha256', config.jwtSecret).update(`${id}:${code}`).digest('hex');
+/** Personal (static) sign-in code of a staff member, stored only as this keyed hash. */
+export const staticOtpHash = (empCode, code) => crypto.createHmac('sha256', config.jwtSecret).update(`static:${empCode}:${code}`).digest('hex');
 export const sameHash = (a, b) => a.length === b.length && crypto.timingSafeEqual(Buffer.from(a), Buffer.from(b));
 export const maskMobile = (m) => `+91 ••••••${String(m).slice(-4)}`;
 export const maskEmail = (e) => { const [u, d] = String(e).split('@'); return `${u.slice(0, 2)}${'•'.repeat(Math.max(1, u.length - 2))}@${d}`; };

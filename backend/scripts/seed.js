@@ -1,4 +1,5 @@
 // Seeds regions, the sample-test catalogue and demo users. Safe to run repeatedly.
+import { staticOtpHash } from '../src/otp.js';
 import fs from 'node:fs';
 import { pool } from '../src/db.js';
 
@@ -103,6 +104,24 @@ for (const o of offices) {
   [emp, o.officer, o.email, o.mobile, o.code]);
   roUsers++;
 }
+// Field staff (sample collectors) with personal sign-in codes. Kept out of the code repository:
+// STAFF_USERS on the server = JSON [{ emp, name, designation, mobile, region, otp }].
+let staffUsers = 0;
+let staff = [];
+try { staff = JSON.parse(process.env.STAFF_USERS || '[]'); } catch (e) { console.error('STAFF_USERS is not valid JSON:', e.message); }
+for (const p of staff) {
+  const mobile = String(p.mobile || '').replace(/\D/g, '').slice(-10);
+  if (!p.emp || !p.name || mobile.length !== 10 || !p.region || !/^\d{4,6}$/.test(String(p.otp || ''))) { console.error('STAFF_USERS: skipped an incomplete entry', p.emp || p.name); continue; }
+  const clash = (await pool.query(`SELECT emp_code FROM users WHERE region_code=$1 AND right(regexp_replace(mobile,'\D','','g'),10)=$2 AND emp_code<>$3 AND active`, [p.region, mobile, p.emp])).rows[0];
+  if (clash) { console.error(`STAFF_USERS: ${p.emp} has the same mobile as ${clash.emp_code} in ${p.region}; skipped`); continue; }
+  await pool.query(`INSERT INTO users (emp_code,name,designation,email,mobile,password_hash,region_code,role,static_otp_hash,active)
+      VALUES ($1,$2,$3,$4,$5,NULL,$6,$7,$8,true)
+    ON CONFLICT (emp_code) DO UPDATE SET name=EXCLUDED.name, designation=EXCLUDED.designation, mobile=EXCLUDED.mobile,
+      region_code=EXCLUDED.region_code, role=EXCLUDED.role, static_otp_hash=EXCLUDED.static_otp_hash, active=true`,
+  [p.emp, p.name, p.designation || null, p.email || `${p.emp.toLowerCase()}@staff.uppcb.invalid`, mobile, p.region,
+    ['officer', 'supervisor', 'lab', 'admin'].includes(p.role) ? p.role : 'officer', staticOtpHash(p.emp, String(p.otp))]);
+  staffUsers++;
+}
 for (const [i, [code, short, name, desc, fields]] of tests.entries())
   await pool.query(`INSERT INTO test_types (code,short,name,description,fields,sort) VALUES ($1,$2,$3,$4,$5,$6)
     ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name, description=EXCLUDED.description, fields=EXCLUDED.fields, sort=EXCLUDED.sort`,
@@ -112,5 +131,5 @@ if (process.env.SEED_DEMO_USERS !== 'false') {
     await pool.query(`INSERT INTO users (emp_code,name,email,mobile,password_hash,region_code,role) VALUES ($1,$2,$3,$4,NULL,$5,$6)
       ON CONFLICT (emp_code) DO NOTHING`, [emp, name, email, mobile, region, role]);
 }
-console.log(`Seeded ${offices.length} regional offices, ${roUsers} Regional Officer sign-ins, ${tests.length} test types${process.env.SEED_DEMO_USERS !== 'false' ? `, ${users.length} demo users` : ''}`);
+console.log(`Seeded ${offices.length} regional offices, ${roUsers} Regional Officer sign-ins, ${staffUsers} staff with personal codes, ${tests.length} test types${process.env.SEED_DEMO_USERS !== 'false' ? `, ${users.length} demo users` : ''}`);
 await pool.end();

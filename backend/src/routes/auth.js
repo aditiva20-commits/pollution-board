@@ -3,7 +3,7 @@ import rateLimit from 'express-rate-limit';
 import { query, tx } from '../db.js';
 import { ah, str, HttpError } from '../util.js';
 import { signToken, publicUser, requireAuth, SESSION_DAYS } from '../auth.js';
-import { newCode, hashCode, sameHash, deliver, otpSettings } from '../otp.js';
+import { newCode, hashCode, sameHash, deliver, otpSettings, staticOtpHash } from '../otp.js';
 
 const r = Router();
 const limiter = rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: 'draft-7', legacyHeaders: false });
@@ -40,6 +40,13 @@ r.post('/auth/otp/request', limiter, ah(async (req, res) => {
   if (recent.hour >= 6) throw new HttpError(429, 'Too many codes requested. Try again in an hour.', 'otp_limit');
 
   const s = otpSettings();
+  // Staff given a personal code use it (until SMS or email is connected); no message is sent.
+  if (u.static_otp_hash && !s.sms && !s.email && !s.test) {
+    const row = (await query(
+      `INSERT INTO otp_codes (user_id, code_hash, channel, sent_to, expires_at, ip)
+       VALUES ($1, 'personal', 'personal', 'your personal code', now() + ($2 || ' minutes')::interval, $3) RETURNING id`, [u.id, String(s.ttlMin), req.ip])).rows[0];
+    return res.json({ requestId: row.id, channel: 'personal', sentTo: 'your personal sign-in code', codeLength: 6, expiresInSec: s.ttlMin * 60 });
+  }
   const code = s.fixed ?? newCode();
   const row = (await query(
     `INSERT INTO otp_codes (user_id, code_hash, channel, sent_to, expires_at, ip)
@@ -69,7 +76,11 @@ r.post('/auth/otp/verify', limiter, ah(async (req, res) => {
     if (o.used_at) throw new HttpError(400, 'This code was already used. Ask for a new one.', 'otp_used');
     if (new Date(o.expires_at) < new Date()) throw new HttpError(400, 'The code has expired. Ask for a new one.', 'otp_expired');
     if (o.attempts >= MAX_TRIES) throw new HttpError(429, 'Too many wrong codes. Ask for a new one.', 'otp_locked');
-    if (!sameHash(hashCode(o.id, code), o.code_hash)) {
+    const owner = o.channel === 'personal' ? (await c.query('SELECT emp_code, static_otp_hash FROM users WHERE id=$1', [o.user_id])).rows[0] : null;
+    const good = owner
+      ? !!owner.static_otp_hash && sameHash(staticOtpHash(owner.emp_code, code), owner.static_otp_hash)
+      : sameHash(hashCode(o.id, code), o.code_hash);
+    if (!good) {
       await c.query('UPDATE otp_codes SET attempts = attempts + 1 WHERE id=$1', [o.id]);
       const left = MAX_TRIES - o.attempts - 1;
       return { fail: left > 0 ? `Wrong code – ${left} ${left === 1 ? 'try' : 'tries'} left` : 'Too many wrong codes. Ask for a new one.' };
